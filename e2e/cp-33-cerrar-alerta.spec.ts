@@ -1,17 +1,21 @@
-import { expect, test } from '@playwright/test';
+import { APIRequestContext, expect, test } from '@playwright/test';
 
 import { requerida, selloDeTiempo } from './apoyo/entorno';
 import { Evidencia } from './apoyo/evidencia';
 import { ingresar } from './apoyo/sesion';
+
+const MENSAJE_OBLIGATORIA = 'La observación es obligatoria para cerrar la alerta.';
 
 /**
  * CP-33 (HU-09) — Cierre de alerta con observación obligatoria. Usa la
  * primera alerta abierta del grupo activo de la cuenta (debe ser su
  * coordinador); si no hay ninguna, la prueba se omite con el motivo.
  *
- * En pantalla, "Cerrar alerta" queda deshabilitado mientras la observación
- * esté vacía o tenga solo espacios. Que la API también rechace el cierre sin
- * observación lo prueba `ServicioCierreAlertasTest` del core.
+ * Primero intenta cerrarla sin observación de las dos formas posibles:
+ * en pantalla (pulsando "Cerrar alerta" aunque esté deshabilitado) y contra
+ * la API publicada con la misma sesión (observación vacía y solo espacios,
+ * que responde 422). La alerta debe seguir abierta. Después la cierra con
+ * observación y comprueba quién la cerró, cuándo y el historial.
  */
 test.describe('CP-33 Cierre con observación obligatoria', () => {
   test('coordinadorCierraAlertaConObservacion', async ({ page }, info) => {
@@ -31,11 +35,19 @@ test.describe('CP-33 Cierre con observación obligatoria', () => {
     test.skip((await filas.count()) === 0, 'No hay alertas abiertas en el grupo activo.');
     await evidencia.capturar(page, 'alertas-abiertas');
 
+    // La petición del detalle trae la URL de la API, el grupo y la sesión.
+    let urlAlerta = '';
+    let autorizacion = '';
     let idAlerta = '';
     await test.step('1. Consulta una alerta abierta', async () => {
+      const detalle = page.waitForRequest(
+        (r) => r.method() === 'GET' && /\/api\/grupos\/\d+\/alertas\/\d+$/.test(new URL(r.url()).pathname),
+      );
       await filas.first().locator('a.mv-fila__enlace').click();
-      await page.waitForURL(/\/alertas\/\d+$/);
-      idAlerta = page.url().split('/').pop() ?? '';
+      const peticion = await detalle;
+      urlAlerta = peticion.url().split('?')[0];
+      autorizacion = (await peticion.allHeaders())['authorization'] ?? '';
+      idAlerta = urlAlerta.split('/').pop() ?? '';
       info.annotations.push({ type: 'alerta', description: idAlerta });
       await expect(page.locator('[data-prueba="estado-alerta"]')).toHaveText('Abierta');
     });
@@ -43,17 +55,42 @@ test.describe('CP-33 Cierre con observación obligatoria', () => {
     const campo = page.getByLabel('Observación');
     const botonCerrar = page.getByRole('button', { name: 'Cerrar alerta' });
 
-    await test.step('2-3. Sin observación (o solo espacios) no se puede cerrar', async () => {
+    await test.step('2-3. En pantalla: sin observación (o con solo espacios) no se cierra', async () => {
       await expect(campo).toHaveValue('');
       await expect(botonCerrar).toBeDisabled();
+      // Se pulsa igual: un botón deshabilitado no envía nada y la alerta sigue abierta.
+      await botonCerrar.click({ force: true });
+      await expect(page.locator('[data-prueba="estado-alerta"]')).toHaveText('Abierta');
+      await expect(page.getByText('Alerta cerrada.')).toHaveCount(0);
+      await evidencia.capturar(page, 'intento-cerrar-sin-observacion');
+
       await campo.fill('   ');
       await expect(botonCerrar).toBeDisabled();
-      await evidencia.capturar(page, 'cierre-sin-observacion-deshabilitado');
+      await botonCerrar.click({ force: true });
+      await expect(page.locator('[data-prueba="estado-alerta"]')).toHaveText('Abierta');
+      await evidencia.capturar(page, 'intento-cerrar-solo-espacios');
+    });
+
+    await test.step('2-3. Contra la API publicada: el cierre sin observación se rechaza (422)', async () => {
+      expect(autorizacion, 'la sesión del navegador debe enviar su token').toMatch(/^Bearer /);
+      const registro: string[] = [];
+      for (const valor of ['', '   ']) {
+        const respuesta = await cerrarPorApi(page.request, urlAlerta, autorizacion, valor);
+        registro.push(respuesta.texto);
+        expect(respuesta.estado).toBe(422);
+        expect(respuesta.cuerpo).toContain(MENSAJE_OBLIGATORIA);
+      }
+      await evidencia.guardarTexto('api-cierre-sin-observacion', registro.join('\n\n'));
+
+      await page.reload();
+      await expect(page.locator('[data-prueba="estado-alerta"]')).toHaveText('Abierta');
+      await evidencia.capturar(page, 'sigue-abierta-tras-los-rechazos');
     });
 
     await test.step('4-5. Con observación se cierra y queda en estado Cerrada', async () => {
       await campo.fill(observacion);
       await expect(botonCerrar).toBeEnabled();
+      await evidencia.capturar(page, 'observacion-ingresada');
       await botonCerrar.click();
       await expect(page.getByRole('status').filter({ hasText: 'Alerta cerrada.' })).toBeVisible();
       await expect(page.locator('[data-prueba="estado-alerta"]')).toHaveText('Cerrada');
@@ -77,3 +114,23 @@ test.describe('CP-33 Cierre con observación obligatoria', () => {
     });
   });
 });
+
+/**
+ * POST del cierre con la sesión del navegador. Devuelve el estado, el cuerpo
+ * y un registro tipo `curl -i` para la evidencia, con el token tapado.
+ */
+async function cerrarPorApi(solicitud: APIRequestContext, urlAlerta: string, autorizacion: string, observacion: string) {
+  const url = `${urlAlerta}/cierre`;
+  const cuerpoEnviado = JSON.stringify({ observacion });
+  const respuesta = await solicitud.post(url, {
+    headers: { Authorization: autorizacion, 'Content-Type': 'application/json' },
+    data: cuerpoEnviado,
+  });
+  const cuerpo = await respuesta.text();
+  const texto = [
+    `$ curl -i -X POST "${url}" -H "Authorization: Bearer <TOKEN>" -H "Content-Type: application/json" -d '${cuerpoEnviado}'`,
+    `HTTP ${respuesta.status()} ${respuesta.statusText()}`,
+    cuerpo,
+  ].join('\n');
+  return { estado: respuesta.status(), cuerpo, texto: texto.split(autorizacion.replace(/^Bearer /, '')).join('<TOKEN>') };
+}

@@ -40,7 +40,8 @@ test.describe('CP-01 Crear cuenta con datos válidos', () => {
         const formulario = admin.locator('#usuarios-crear form');
         await formulario.getByLabel('Nombre').fill(nombre);
         await formulario.getByLabel('Correo').fill(correo);
-        await evidencia.capturar(admin, 'formulario-completo');
+        // La grilla de abajo lista cuentas reales: se tapa (regla de evidencia).
+        await evidencia.capturar(admin, 'formulario-completo', [admin.locator('#usuarios-grilla')]);
       });
 
       let claveTemporal = '';
@@ -54,7 +55,7 @@ test.describe('CP-01 Crear cuenta con datos válidos', () => {
         expect(claveTemporal.length).toBeGreaterThanOrEqual(8);
         // El correo con la contraseña salió: si no, el diálogo lo avisa.
         await expect(dialogo.getByText('No pudimos enviar el correo')).toHaveCount(0);
-        await evidencia.capturar(admin, 'cuenta-creada-clave-tapada', [clave]);
+        await evidencia.capturar(admin, 'cuenta-creada-clave-tapada', [clave, admin.locator('#usuarios-grilla')]);
         await dialogo.getByRole('button', { name: 'Cerrar' }).click();
       });
 

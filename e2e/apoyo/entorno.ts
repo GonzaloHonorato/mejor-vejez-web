@@ -28,3 +28,12 @@ export function selloDeTiempo(fecha = new Date()): string {
   const v = (tipo: string) => partes.find((p) => p.type === tipo)?.value ?? '';
   return `${v('year')}${v('month')}${v('day')}-${v('hour')}${v('minute')}${v('second')}`;
 }
+
+/** Fecha de Santiago dentro de `dias` días, como la pide un `<input type="date">`: `2026-12-21`. */
+export function fechaEnDias(dias: number, desde = new Date()): string {
+  const fecha = new Date(desde.getTime() + dias * 24 * 60 * 60 * 1000);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Santiago',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(fecha);
+}

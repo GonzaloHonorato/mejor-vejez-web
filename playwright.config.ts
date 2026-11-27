@@ -1,7 +1,7 @@
 import { defineConfig } from '@playwright/test';
 
 /**
- * Pruebas de extremo a extremo en navegador (tipo 6): Chrome real contra la
+ * Pruebas de extremo a extremo en navegador (capa 5): Chrome real contra la
  * app publicada, con Firebase y los servicios reales. Las corre la CLI de
  * `mejor-vejez-pruebas` con `--navegador`; también `npx playwright test`.
  *
