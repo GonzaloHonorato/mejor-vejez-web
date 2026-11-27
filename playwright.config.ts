@@ -5,9 +5,12 @@ import { defineConfig } from '@playwright/test';
  * app publicada, con Firebase y los servicios reales. Las corre la CLI de
  * `mejor-vejez-pruebas` con `--navegador`; también `npx playwright test`.
  *
- * Sin video ni traza: grabarían la clave del administrador y la contraseña
- * temporal de la cuenta creada. La evidencia son las capturas de cada paso
- * (`e2e/apoyo/evidencia.ts`), con la contraseña temporal tapada.
+ * Sin el video ni la traza de Playwright: grabarían la clave del
+ * administrador y la contraseña temporal de la cuenta creada. La evidencia
+ * son las capturas de cada paso (`e2e/apoyo/evidencia.ts`), con lo sensible
+ * tapado, un GIF por caso armado con esas capturas y, con
+ * `MEJOR_VEJEZ_E2E_VIDEO=1`, un video propio grabado después del ingreso
+ * (`e2e/apoyo/grabacion.ts`; no en el CP-01).
  */
 export default defineConfig({
   testDir: 'e2e',

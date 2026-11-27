@@ -12,7 +12,8 @@ import { ingresar } from './apoyo/sesion';
  * prueban `ServicioAltaCuentasTest` y `ServicioUsuarioActualTest` del core.
  *
  * Cada corrida usa un correo nuevo (alias "+" del buzón de pruebas) y al
- * final desactiva la cuenta creada.
+ * final desactiva la cuenta creada. Deja `CP-01_animacion.gif`; sin video
+ * (mostraría la contraseña temporal y la lista de cuentas reales).
  */
 test.describe('CP-01 Crear cuenta con datos válidos', () => {
   test('administradorCreaCuentaYLaPersonaIngresa', async ({ browser }, info) => {
@@ -88,6 +89,8 @@ test.describe('CP-01 Crear cuenta con datos válidos', () => {
         });
       }
       await admin.context().close();
+      // Solo el GIF (capturas ya tapadas): un video mostraría la contraseña temporal y cuentas reales.
+      await evidencia.cerrar(browser);
     }
   });
 });

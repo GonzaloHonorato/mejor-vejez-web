@@ -2,6 +2,7 @@ import { Locator, Page, expect, test } from '@playwright/test';
 
 import { fechaEnDias, requerida, selloDeTiempo } from './apoyo/entorno';
 import { Evidencia } from './apoyo/evidencia';
+import { Grabacion } from './apoyo/grabacion';
 import { ingresar } from './apoyo/sesion';
 
 /**
@@ -14,6 +15,9 @@ import { ingresar } from './apoyo/sesion';
  * crea tareas para los próximos 7 días, así que el plan de prueba no genera
  * tareas ni alertas en producción. Al final se elimina el plan; si la
  * eliminación falla, se desactiva y queda constancia en la evidencia.
+ *
+ * Además de las capturas deja `CP-11_animacion.gif` y, con `--video`,
+ * `CP-11_video.webm` (grabado después del ingreso).
  */
 
 interface Medicamento {
@@ -65,10 +69,13 @@ test.describe('CP-11 Plan con varios medicamentos', () => {
     const clave = requerida('MEJOR_VEJEZ_ADMIN_CLAVE');
     const nombrePlan = `Prueba CP-11 ${selloDeTiempo()}`;
     const evidencia = new Evidencia('CP-11', info);
+    const grabacion = new Grabacion();
     info.annotations.push({ type: 'plan', description: nombrePlan });
 
     await test.step('Ingresa y abre Medicamentos', async () => {
       await ingresar(page, correo, clave);
+      // El video parte después del ingreso: no muestra el correo ni la clave.
+      await grabacion.iniciar(page);
       await page.goto('/planes');
       await expect(page.getByRole('heading', { level: 1, name: 'Medicamentos' })).toBeVisible();
     });
@@ -160,6 +167,7 @@ test.describe('CP-11 Plan con varios medicamentos', () => {
           await evidencia.capturar(page, 'limpieza-plan-desactivado');
         });
       }
+      await evidencia.cerrar(page.context().browser(), grabacion);
     }
   });
 });
