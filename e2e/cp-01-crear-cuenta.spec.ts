@@ -56,7 +56,8 @@ test.describe('CP-01 Crear cuenta con datos válidos', () => {
         expect(claveTemporal.length).toBeGreaterThanOrEqual(8);
         // El correo con la contraseña salió: si no, el diálogo lo avisa.
         await expect(dialogo.getByText('No pudimos enviar el correo')).toHaveCount(0);
-        await evidencia.capturar(admin, 'cuenta-creada-clave-tapada', [clave, admin.locator('#usuarios-grilla')]);
+        // Solo el diálogo: la lista de cuentas reales queda fuera y basta tapar la contraseña temporal.
+        await evidencia.capturar(admin, 'cuenta-creada-clave-tapada', [clave], dialogo);
         await dialogo.getByRole('button', { name: 'Cerrar' }).click();
       });
 

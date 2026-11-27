@@ -26,13 +26,19 @@ export class Evidencia {
     mkdirSync(this.carpeta, { recursive: true });
   }
 
-  async capturar(pagina: Page, descripcion: string, tapar: Locator[] = []): Promise<void> {
+  /**
+   * Captura de la página completa o, con `elemento`, solo de ese elemento (un
+   * diálogo): las máscaras se pintan encima de todo, así que tapar lo que hay
+   * detrás de un diálogo también taparía el diálogo.
+   */
+  async capturar(pagina: Page, descripcion: string, tapar: Locator[] = [], elemento?: Locator): Promise<void> {
     this.numero += 1;
     const nombre = `${this.cp}_${String(this.numero).padStart(2, '0')}_${descripcion}.png`;
     const ruta = join(this.carpeta, nombre);
     // Arriba antes de la captura completa: si no, la barra lateral fija sale corrida.
     await pagina.evaluate(() => window.scrollTo(0, 0));
-    await pagina.screenshot({ path: ruta, fullPage: true, mask: tapar, maskColor: '#0B2545' });
+    if (elemento) await elemento.screenshot({ path: ruta, mask: tapar, maskColor: '#0B2545' });
+    else await pagina.screenshot({ path: ruta, fullPage: true, mask: tapar, maskColor: '#0B2545' });
     this.archivos.push(ruta);
     await this.info.attach(nombre, { path: ruta, contentType: 'image/png' });
   }
