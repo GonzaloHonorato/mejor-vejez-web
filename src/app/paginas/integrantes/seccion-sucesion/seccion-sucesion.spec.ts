@@ -146,15 +146,16 @@ async function configurar(opciones: Opciones = {}) {
   );
   fixture.componentRef.setInput('soyCoordinador', opciones.soyCoordinador ?? true);
   fixture.componentRef.setInput('esAdministrador', opciones.esAdministrador ?? false);
-  let cambios = 0;
-  fixture.componentInstance.cambio.subscribe(() => cambios++);
+  const emitidos: (RespuestaPropuesta | null)[] = [];
+  fixture.componentInstance.cambio.subscribe((valor) => emitidos.push(valor));
   await fixture.whenStable();
   return {
     fixture,
     servicioSucesion,
     servicioCatalogos,
     elemento: fixture.nativeElement as HTMLElement,
-    cambios: () => cambios,
+    cambios: () => emitidos.length,
+    emitidos,
   };
 }
 
@@ -416,8 +417,8 @@ describe('SeccionSucesion', () => {
     expect(historial.textContent).not.toContain('COMPLETADA');
   });
 
-  it('cambioEmiteParaRecargarIntegrantes', async () => {
-    const { fixture, servicioSucesion, elemento, cambios } = await configurar({ activa: aceptada() });
+  it('cambioEmiteLaPropuestaResultanteParaRecargarIntegrantes', async () => {
+    const { fixture, servicioSucesion, elemento, cambios, emitidos } = await configurar({ activa: aceptada() });
     const llamadasAntes = servicioSucesion.activa.mock.calls.length;
     servicioSucesion.activa.mockReturnValue(of(null));
 
@@ -425,12 +426,15 @@ describe('SeccionSucesion', () => {
     await fixture.whenStable();
 
     expect(cambios()).toBe(1);
+    // La página usa la propuesta COMPLETADA para comprobar que la lista ya trae los roles nuevos.
+    expect(emitidos[0]?.codigoEstado).toBe('COMPLETADA');
+    expect(emitidos[0]?.candidato.idUsuario).toBe(ID_CANDIDATO);
     expect(servicioSucesion.activa.mock.calls.length).toBe(llamadasAntes + 1);
     expect(servicioSucesion.historial).toHaveBeenCalledTimes(2);
   });
 
   it('errorAlEjecutarAccionTambienEmiteCambioYRecargaIntegrantes', async () => {
-    const { fixture, elemento, servicioSucesion, cambios } = await configurar({
+    const { fixture, elemento, servicioSucesion, cambios, emitidos } = await configurar({
       activa: aceptada(),
       completarImpl: () =>
         throwError(
@@ -446,8 +450,9 @@ describe('SeccionSucesion', () => {
     botonConTexto(elemento, 'Completar transferencia')!.click();
     await fixture.whenStable();
 
-    // Un 422 (la membresía pudo cambiar) también recarga y avisa a la página.
+    // Un 422 (la membresía pudo cambiar) también recarga y avisa a la página (sin propuesta).
     expect(cambios()).toBe(1);
+    expect(emitidos).toEqual([null]);
     expect(servicioSucesion.activa.mock.calls.length).toBe(llamadasActivaAntes + 1);
   });
 

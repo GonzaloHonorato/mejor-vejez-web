@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter } from '@angular/router';
-import { NEVER, Observable, of, throwError } from 'rxjs';
+import { NEVER, Observable, Subject, of, throwError } from 'rxjs';
 import { HttpErrorResponse } from '@angular/common/http';
 
 import { Integrantes } from './integrantes';
@@ -10,6 +10,8 @@ import { ServicioGrupos } from '../../nucleo/grupos/servicio-grupos';
 import { ServicioYo } from '../../nucleo/usuarios/servicio-yo';
 import { ServicioCatalogos } from '../../nucleo/catalogos/servicio-catalogos';
 import { ServicioSucesion } from '../../nucleo/sucesion/servicio-sucesion';
+import { RespuestaPropuesta } from '../../nucleo/sucesion/modelos-sucesion';
+import { ESPERA_REINTENTO_LECTURA } from '../../nucleo/http/pedir-hasta-que-refleje';
 
 const ROLES: RespuestaRol[] = [
   { idRol: 1, nombreRol: 'COORDINADOR', descripcion: 'Coordina el grupo' },
@@ -53,6 +55,7 @@ async function configurar(opciones: {
   integrantesIniciales?: RespuestaIntegrante[];
   notificaCoordinador?: boolean;
   integrantes?: () => Observable<RespuestaIntegrante[]>;
+  propuestaActiva?: RespuestaPropuesta | null;
 }) {
   const servicioGrupos = {
     obtener: vi.fn(() => of(grupo(opciones.miRol, opciones.notificaCoordinador ?? true))),
@@ -70,7 +73,7 @@ async function configurar(opciones: {
   const grupoActivo = { cargar: vi.fn(async () => {}) };
   // La sección de sucesión carga su propio estado: sin propuesta activa ni historial.
   const servicioSucesion = {
-    activa: vi.fn(() => of(null)),
+    activa: vi.fn(() => of(opciones.propuestaActiva ?? null)),
     historial: vi.fn(() => of([])),
     proponer: vi.fn(),
     aceptar: vi.fn(),
@@ -89,6 +92,8 @@ async function configurar(opciones: {
       { provide: ServicioGrupos, useValue: servicioGrupos },
       { provide: ServicioGrupoActivo, useValue: grupoActivo },
       { provide: ServicioSucesion, useValue: servicioSucesion },
+      // Sin espera real entre lecturas repetidas (ver `pedirHastaQueRefleje`).
+      { provide: ESPERA_REINTENTO_LECTURA, useValue: 0 },
       { provide: ServicioCatalogos, useValue: { estados: vi.fn(() => of([])) } },
       {
         provide: ServicioYo,
@@ -644,6 +649,118 @@ describe('Integrantes', () => {
     expect(servicioGrupos.obtener).toHaveBeenCalledTimes(2);
     expect(servicioGrupos.integrantes).toHaveBeenCalledTimes(2);
     expect(grupoActivo.cargar).toHaveBeenCalled();
+  });
+
+  describe('tras completar la transferencia', () => {
+    // Ana (idUsuario 1, la sesión) es la coordinadora saliente; Beto (2) el candidato.
+    const propuestaAceptada: RespuestaPropuesta = {
+      idPropuesta: 70,
+      idGrupo: 5,
+      saliente: { idUsuario: 1, nombre: 'Ana' },
+      candidato: { idUsuario: 2, nombre: 'Beto' },
+      idEstado: 2,
+      codigoEstado: 'ACEPTADA',
+      fechaCreacion: '2026-11-02T08:00:00-03:00',
+      fechaRespuesta: '2026-11-02T09:00:00-03:00',
+      fechaCancelacion: null,
+      fechaCompletado: null,
+      motivoCancelacion: null,
+      condicionesPendientes: [],
+    };
+    const propuestaCompletada: RespuestaPropuesta = {
+      ...propuestaAceptada,
+      idEstado: 3,
+      codigoEstado: 'COMPLETADA',
+      fechaCompletado: '2026-11-02T10:00:00-03:00',
+    };
+    const antes = [integrante(1, 'Ana', 1, 'COORDINADOR'), integrante(2, 'Beto', 2, 'COLABORADOR')];
+    const despues = [integrante(1, 'Ana', 2, 'COLABORADOR'), integrante(2, 'Beto', 1, 'COORDINADOR')];
+
+    function rolesDeLaTabla(elemento: HTMLElement): string[] {
+      return Array.from(elemento.querySelectorAll('tbody tr td.rol')).map(
+        (celda) => celda.textContent?.trim() ?? '',
+      );
+    }
+
+    async function completarTransferencia(
+      fixture: ComponentFixture<Integrantes>,
+      elemento: HTMLElement,
+    ): Promise<void> {
+      botonConTexto(elemento, 'Completar transferencia')!.click();
+      for (let vuelta = 0; vuelta < 5; vuelta++) {
+        await new Promise((resolver) => setTimeout(resolver, 0));
+        await fixture.whenStable();
+      }
+    }
+
+    it('laTablaMuestraLosRolesNuevosAunqueLaPrimeraLecturaLlegueDesactualizada', async () => {
+      const integrantes = vi
+        .fn()
+        .mockReturnValueOnce(of(antes)) // carga inicial
+        .mockReturnValueOnce(of(antes)) // primera lectura tras completar: todavía vieja
+        .mockReturnValueOnce(of(despues));
+      const { fixture, elemento, servicioGrupos, servicioSucesion } = await configurar({
+        miRol: 'COORDINADOR',
+        integrantes,
+        propuestaActiva: propuestaAceptada,
+      });
+      expect(rolesDeLaTabla(elemento)).toEqual(['Coordinador/a', 'Colaborador/a']);
+
+      servicioSucesion.completar.mockReturnValue(of(propuestaCompletada));
+      servicioSucesion.activa.mockReturnValue(of(null));
+      servicioGrupos.obtener.mockReturnValue(of(grupo('COLABORADOR')));
+      await completarTransferencia(fixture, elemento);
+
+      expect(servicioSucesion.completar).toHaveBeenCalledWith(5, 70, []);
+      expect(servicioGrupos.integrantes).toHaveBeenCalledTimes(3);
+      expect(elemento.querySelector('.mv-encabezado__bajada')?.textContent).toContain('Tu rol: Colaborador/a');
+      expect(rolesDeLaTabla(elemento)).toEqual(['Colaborador/a', 'Coordinador/a']);
+      expect(elemento.textContent).not.toContain('todavía muestra los roles anteriores');
+    });
+
+    it('siLaListaNuncaReflejaLosRolesNuevosAvisaYOfreceReintentar', async () => {
+      const { fixture, elemento, servicioGrupos, servicioSucesion } = await configurar({
+        miRol: 'COORDINADOR',
+        integrantesIniciales: antes,
+        propuestaActiva: propuestaAceptada,
+      });
+
+      servicioSucesion.completar.mockReturnValue(of(propuestaCompletada));
+      servicioSucesion.activa.mockReturnValue(of(null));
+      servicioGrupos.obtener.mockReturnValue(of(grupo('COLABORADOR')));
+      await completarTransferencia(fixture, elemento);
+
+      // 1 carga inicial + 1 lectura + 2 reintentos.
+      expect(servicioGrupos.integrantes).toHaveBeenCalledTimes(4);
+      const aviso = elemento.querySelector('section[aria-labelledby="integrantes-lista-titulo"] .mv-aviso--error[role="alert"]');
+      expect(aviso?.textContent).toContain('El cambio se guardó, pero la lista todavía muestra los roles anteriores.');
+      expect(botonConTexto(aviso as HTMLElement, 'Reintentar')).toBeTruthy();
+    });
+
+    it('unaRespuestaViejaDeUnaCargaAnteriorNoPisaLaListaNueva', async () => {
+      const cargaLenta = new Subject<RespuestaIntegrante[]>();
+      const integrantes = vi
+        .fn()
+        .mockReturnValueOnce(of(antes)) // carga inicial
+        .mockReturnValueOnce(cargaLenta.asObservable()) // "Reintentar" que tarda
+        .mockReturnValueOnce(of(despues));
+      const { fixture, elemento, servicioGrupos, servicioSucesion } = await configurar({
+        miRol: 'COORDINADOR',
+        integrantes,
+        propuestaActiva: propuestaAceptada,
+      });
+
+      (fixture.componentInstance as unknown as { reintentar: () => void }).reintentar();
+      servicioSucesion.completar.mockReturnValue(of(propuestaCompletada));
+      servicioSucesion.activa.mockReturnValue(of(null));
+      servicioGrupos.obtener.mockReturnValue(of(grupo('COLABORADOR')));
+      await completarTransferencia(fixture, elemento);
+      cargaLenta.next(antes);
+      cargaLenta.complete();
+      await fixture.whenStable();
+
+      expect(rolesDeLaTabla(elemento)).toEqual(['Colaborador/a', 'Coordinador/a']);
+    });
   });
 
   it('colaboradorVeLaSeccionSinSelectorDeCandidato', async () => {
