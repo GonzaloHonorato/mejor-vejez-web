@@ -43,7 +43,7 @@
     }
 
     @if (error(); as mensaje) {
-      <div class="mv-aviso mv-aviso--error" role="alert">
+      <div id="tarea-error" class="mv-aviso mv-aviso--error" role="alert">
         <p>{{ mensaje }}</p>
         <button type="button" class="mv-boton" (click)="recargar()">Reintentar</button>
       </div>
@@ -136,7 +136,7 @@
                 [idGrupo]="activo()!.idGrupo"
                 [estados]="estados()"
                 [quien]="quien()"
-                (actualizada)="recargar()"
+                (actualizada)="recargar($event)"
               />
             </div>
           }
