@@ -105,6 +105,19 @@ describe('RestablecerClave', () => {
     expect(reemplazarHistoria).toHaveBeenCalledWith(null, '', '/restablecer-clave');
   });
 
+  it('ngOnInitNoDevuelvePromesaYLimpiaLaUrlDeInmediato', () => {
+    const verificarCodigoRecuperarClave = vi.fn(() => new Promise<string>(() => undefined));
+    configurar({ fragment: 'codigo=del-fragmento' }, { verificarCodigoRecuperarClave });
+    const reemplazarHistoria = vi.spyOn(history, 'replaceState');
+    const componente = TestBed.createComponent(RestablecerClave).componentInstance;
+
+    // OnInit espera void (typescript:S6544): la verificación sigue aparte,
+    // pero la URL se limpia y el código se verifica sin esperar nada.
+    expect(componente.ngOnInit()).toBeUndefined();
+    expect(reemplazarHistoria).toHaveBeenCalledWith(null, '', '/restablecer-clave');
+    expect(verificarCodigoRecuperarClave).toHaveBeenCalledWith('del-fragmento');
+  });
+
   it('restablecerClavesDistintasNoEnvia', async () => {
     const confirmarRecuperarClave = vi.fn().mockResolvedValue(undefined);
     configurar({ codigo: 'codigo-123' }, { confirmarRecuperarClave });
