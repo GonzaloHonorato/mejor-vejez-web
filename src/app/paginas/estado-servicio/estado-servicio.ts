@@ -2,7 +2,7 @@ import { DatePipe } from '@angular/common';
 import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 
-import { SaludApi, ServicioSalud } from '../../nucleo/salud/servicio-salud';
+import { SaludApi, ServicioSalud, estadoBaseDatos } from '../../nucleo/salud/servicio-salud';
 import { Icono } from '../../compartido/icono/icono';
 
 type Estado = 'revisando' | 'ok' | 'degradado' | 'caido';
@@ -29,6 +29,13 @@ export class EstadoServicio implements OnInit {
     if (alcanzable === null) return 'revisando';
     if (!alcanzable) return 'caido';
     return this.salud()?.estado === 'DISPONIBLE' ? 'ok' : 'degradado';
+  });
+
+  /** `null` mientras no haya respuesta de la API (revisando o sin conexión). */
+  protected readonly baseDatos = computed(() => {
+    const salud = this.salud();
+    if (!salud) return null;
+    return { estado: estadoBaseDatos(salud), latenciaMs: salud.baseDatos?.latenciaMs ?? null };
   });
 
   protected readonly resumen = computed(() => {
