@@ -28,6 +28,7 @@ import { BuscadorMedicamento } from '../buscador-medicamento/buscador-medicament
 import { SelectorHorario } from '../selector-horario/selector-horario';
 import { RespuestaOpcionCatalogo } from '../../../nucleo/catalogos/servicio-catalogos';
 import { fechaConAnio } from '../../../nucleo/fecha-legible';
+import { compararTexto } from '../../../nucleo/comparar';
 import { hoyEnSantiago } from '../../../nucleo/fechas';
 import { RespuestaIntegrante } from '../../../nucleo/grupos/modelos-grupos';
 import {
@@ -461,7 +462,8 @@ export class FormularioDetalle implements OnInit {
     const mismaSerie =
       conservarPrimeraToma &&
       esHoraSimpleValida(primeraActual) &&
-      horasDesdePrimeraToma(primeraActual, configuracion.cada).sort().join() === horas.join();
+      horasDesdePrimeraToma(primeraActual, configuracion.cada).sort(compararTexto).join() ===
+        horas.join();
     this.simple.setValue({
       primeraToma: mismaSerie ? primeraActual : configuracion.primeraToma,
       cada: configuracion.cada,
