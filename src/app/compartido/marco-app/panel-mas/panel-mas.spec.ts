@@ -109,6 +109,19 @@ describe('PanelMas', () => {
     expect(anfitrion.cierres).toBe(3);
   });
 
+  it('elFondoEsUnBotonFueraDelOrdenDeTabYOcultoALectores', async () => {
+    const { elemento, enfocables } = await montar();
+    const fondo = elemento.querySelector<HTMLElement>('.panel-mas__fondo')!;
+
+    // Elemento semántico (regla Web:MouseEventWithoutKeyboardEquivalentCheck):
+    // su equivalente de teclado es Escape y el botón "Cerrar".
+    expect(fondo.tagName).toBe('BUTTON');
+    expect(fondo.getAttribute('type')).toBe('button');
+    expect(fondo.getAttribute('tabindex')).toBe('-1');
+    expect(fondo.getAttribute('aria-hidden')).toBe('true');
+    expect(enfocables).not.toContain(fondo);
+  });
+
   it('cerrarSesionAvisaYMuestraElCorreo', async () => {
     const { dialogo, enfocables, anfitrion } = await montar();
 

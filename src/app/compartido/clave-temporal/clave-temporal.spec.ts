@@ -109,6 +109,21 @@ describe('ClaveTemporal', () => {
     expect(anfitrion.cierres).toBe(1);
   });
 
+  it('clicEnElFondoEmiteCerrarYElFondoEsUnBotonFueraDelOrdenDeTab', async () => {
+    const { elemento, anfitrion } = await montar();
+    const fondo = elemento.querySelector<HTMLElement>('.clave-temporal__fondo')!;
+
+    // Elemento semántico (regla Web:MouseEventWithoutKeyboardEquivalentCheck):
+    // su equivalente de teclado es Escape y el botón "Cerrar".
+    expect(fondo.tagName).toBe('BUTTON');
+    expect(fondo.getAttribute('type')).toBe('button');
+    expect(fondo.getAttribute('tabindex')).toBe('-1');
+    expect(fondo.getAttribute('aria-hidden')).toBe('true');
+    fondo.click();
+
+    expect(anfitrion.cierres).toBe(1);
+  });
+
   it('escapeEmiteCerrar', async () => {
     const { anfitrion } = await montar();
 

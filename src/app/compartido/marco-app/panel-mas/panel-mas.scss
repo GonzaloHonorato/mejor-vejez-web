@@ -3,6 +3,13 @@
 // escritorio, así que no necesita su propia media query.
 
 .panel-mas__fondo {
+  // Es un <button>: se quitan sus estilos nativos para que se vea como el velo.
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  appearance: none;
+  cursor: default;
   position: fixed;
   inset: 0;
   z-index: 20;

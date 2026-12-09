@@ -1,4 +1,13 @@
-<div class="panel-mas__fondo" aria-hidden="true" (click)="cerrar.emit()"></div>
+<!-- Fondo: un botón (no un div) para que el clic tenga semántica de control; queda
+     fuera del orden de Tab y oculto a lectores de pantalla porque su equivalente
+     de teclado ya existe: Escape y el botón "Cerrar" del diálogo. -->
+<button
+  type="button"
+  class="panel-mas__fondo"
+  tabindex="-1"
+  aria-hidden="true"
+  (click)="cerrar.emit()"
+></button>
 
 <div
   id="panel-mas"
