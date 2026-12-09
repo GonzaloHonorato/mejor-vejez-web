@@ -1,3 +1,4 @@
+import { compararTexto } from '../comparar';
 import { fechaCortaConDia } from '../fecha-legible';
 import { sumarDias } from '../fechas';
 import { HorarioJson, reconstruirHorario } from './horario';
@@ -42,7 +43,7 @@ export function horarioSimple(primeraToma: string, cada: number): HorarioJson {
   return {
     version: 1,
     tipo: 'HORAS_FIJAS',
-    horas: horasDesdePrimeraToma(primeraToma, cada).sort(),
+    horas: horasDesdePrimeraToma(primeraToma, cada).sort(compararTexto),
   };
 }
 
@@ -67,13 +68,13 @@ const INICIO_DEL_DIA = '06:00';
  * ninguna desde esa hora. 00:00/08:00/16:00 → 08:00.
  */
 export function primeraTomaPorRegla(horas: readonly string[]): string {
-  const ordenadas = [...horas].sort();
+  const ordenadas = [...horas].sort(compararTexto);
   return ordenadas.find((hora) => hora >= INICIO_DEL_DIA) ?? ordenadas[0];
 }
 
 /** Las horas en el orden en que se toman, desde `primeraTomaPorRegla`: 08:00, 16:00 y 00:00. */
 export function horasEnOrdenDeToma(horas: readonly string[]): string[] {
-  const ordenadas = [...horas].sort();
+  const ordenadas = [...horas].sort(compararTexto);
   const inicio = ordenadas.indexOf(primeraTomaPorRegla(ordenadas));
   return [...ordenadas.slice(inicio), ...ordenadas.slice(0, inicio)];
 }
@@ -87,7 +88,7 @@ function intervaloQueCubreElDia(horas: readonly string[]): number | null {
   if (horas.length === 0 || MINUTOS_DIA % horas.length !== 0) return null;
   const paso = MINUTOS_DIA / horas.length;
   if (paso % 60 !== 0) return null;
-  const minutos = [...horas].sort().map(aMinutos);
+  const minutos = [...horas].sort(compararTexto).map(aMinutos);
   const parejas = minutos.every((valor, i) => i === 0 || valor - minutos[i - 1] === paso);
   return parejas ? paso / 60 : null;
 }

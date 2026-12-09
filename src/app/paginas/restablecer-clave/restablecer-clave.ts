@@ -63,7 +63,16 @@ export class RestablecerClave implements OnInit {
     return delFragmento ?? this.ruta.snapshot.queryParamMap.get('codigo');
   }
 
-  async ngOnInit(): Promise<void> {
+  /**
+   * `OnInit` espera `void` (regla typescript:S6544): la verificación del
+   * código es asíncrona y va aparte; `validarCodigo` nunca rechaza porque
+   * maneja sus propios errores pasando a "vencido".
+   */
+  ngOnInit(): void {
+    void this.validarCodigo();
+  }
+
+  private async validarCodigo(): Promise<void> {
     const codigo = this.leerCodigo();
     // Apenas se lee, se limpia la barra de direcciones: el código no debe
     // quedar en el historial del navegador (el core lo manda en el

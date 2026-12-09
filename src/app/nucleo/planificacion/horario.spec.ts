@@ -149,6 +149,15 @@ describe('validarHorario', () => {
     );
   });
 
+  it('ordenaLosAtributosNoPermitidosPorCodigoComoLaApiSinDependerDelIdioma', () => {
+    // Igual que String.compareTo de Java: mayúsculas antes que minúsculas.
+    const horario = { version: 1, tipo: 'HORAS_FIJAS', horas: ['08:00'], extra: 1, Zona: 2, Alfa: 3 };
+
+    expect(validarHorario(horario)).toBe(
+      'El horario tiene atributos no permitidos: Alfa, Zona, extra',
+    );
+  });
+
   it('horaInicioMalFormadaEnIntervaloDevuelveElValorRecibido', () => {
     const horario = {
       version: 1,

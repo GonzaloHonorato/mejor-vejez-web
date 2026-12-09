@@ -85,4 +85,95 @@ describe('EstadoServicio', () => {
     );
     fixture.destroy();
   });
+
+  it('conRespuestaMinimaSoloEstadoDisponibleMuestraTodoDisponibleSinVersionNiLatencia', async () => {
+    const fixture = TestBed.createComponent(EstadoServicio);
+    fixture.detectChanges();
+    TestBed.inject(HttpTestingController)
+      .expectOne((req) => req.url.endsWith('/api/salud'))
+      .flush({ estado: 'DISPONIBLE' });
+    await fixture.whenStable();
+    const elemento = fixture.nativeElement as HTMLElement;
+
+    expect(elemento.textContent).toContain('Todos los servicios funcionan correctamente.');
+    const chips = Array.from(elemento.querySelectorAll('.estado__fila .mv-chip'));
+    expect(chips.map((chip) => chip.textContent?.trim())).toEqual(['Disponible', 'Disponible']);
+    expect(chips[1].textContent).not.toContain('ms');
+    const meta = elemento.querySelector('.estado__meta')?.textContent ?? '';
+    expect(meta).not.toContain('Versión');
+    expect(meta).toContain('Revisado a las');
+    fixture.destroy();
+  });
+
+  it('conRespuestaMinimaDegradadaMuestraLaBaseDeDatosNoDisponible', async () => {
+    const fixture = TestBed.createComponent(EstadoServicio);
+    fixture.detectChanges();
+    TestBed.inject(HttpTestingController)
+      .expectOne((req) => req.url.endsWith('/api/salud'))
+      .flush({ estado: 'DEGRADADO' });
+    await fixture.whenStable();
+    const elemento = fixture.nativeElement as HTMLElement;
+
+    expect(elemento.textContent).toContain(
+      'La API responde, pero la base de datos no está disponible.',
+    );
+    const chips = Array.from(elemento.querySelectorAll('.estado__fila .mv-chip'));
+    expect(chips.map((chip) => chip.textContent?.trim())).toEqual(['Disponible', 'No disponible']);
+    expect(chips[1].classList.contains('mv-chip--peligro')).toBe(true);
+    fixture.destroy();
+  });
+
+  it('conRespuestaCompletaSigueMostrandoLaVersion', async () => {
+    const fixture = TestBed.createComponent(EstadoServicio);
+    fixture.detectChanges();
+    TestBed.inject(HttpTestingController)
+      .expectOne((req) => req.url.endsWith('/api/salud'))
+      .flush({
+        estado: 'DISPONIBLE',
+        servicio: 'mejor-vejez-api',
+        version: '1.2.3',
+        fechaHora: new Date().toISOString(),
+        baseDatos: { estado: 'DISPONIBLE', latenciaMs: 7 },
+      });
+    await fixture.whenStable();
+
+    expect(
+      (fixture.nativeElement as HTMLElement).querySelector('.estado__meta')?.textContent,
+    ).toContain('Versión 1.2.3');
+    fixture.destroy();
+  });
+
+  it('conLaRespuestaPublicaNuevaMuestraLaBaseSinLatenciaNiVersion', async () => {
+    const fixture = TestBed.createComponent(EstadoServicio);
+    fixture.detectChanges();
+    TestBed.inject(HttpTestingController)
+      .expectOne((req) => req.url.endsWith('/api/salud'))
+      .flush({ estado: 'DISPONIBLE', baseDatos: { estado: 'DISPONIBLE' } });
+    await fixture.whenStable();
+    const elemento = fixture.nativeElement as HTMLElement;
+
+    const chips = Array.from(elemento.querySelectorAll('.estado__fila .mv-chip'));
+    expect(chips.map((chip) => chip.textContent?.trim())).toEqual(['Disponible', 'Disponible']);
+    expect(chips[1].textContent).not.toContain('·');
+    expect(chips[1].textContent).not.toContain('ms');
+    expect(elemento.querySelector('.estado__meta')?.textContent).not.toContain('Versión');
+    fixture.destroy();
+  });
+
+  it('conLaRespuestaPublicaNuevaDegradadaMuestraLaBaseNoDisponible', async () => {
+    const fixture = TestBed.createComponent(EstadoServicio);
+    fixture.detectChanges();
+    TestBed.inject(HttpTestingController)
+      .expectOne((req) => req.url.endsWith('/api/salud'))
+      .flush({ estado: 'DEGRADADO', baseDatos: { estado: 'NO_DISPONIBLE' } });
+    await fixture.whenStable();
+    const elemento = fixture.nativeElement as HTMLElement;
+
+    expect(elemento.textContent).toContain(
+      'La API responde, pero la base de datos no está disponible.',
+    );
+    const chips = Array.from(elemento.querySelectorAll('.estado__fila .mv-chip'));
+    expect(chips.map((chip) => chip.textContent?.trim())).toEqual(['Disponible', 'No disponible']);
+    fixture.destroy();
+  });
 });

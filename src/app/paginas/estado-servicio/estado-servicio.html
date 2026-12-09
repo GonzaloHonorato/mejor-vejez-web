@@ -48,12 +48,12 @@
         </li>
         <li class="estado__fila">
           <span>Base de datos</span>
-          @if (salud(); as s) {
-            @if (s.baseDatos.estado === 'DISPONIBLE') {
+          @if (baseDatos(); as bd) {
+            @if (bd.estado === 'DISPONIBLE') {
               <span class="mv-chip mv-chip--exito">
                 Disponible
-                @if (s.baseDatos.latenciaMs !== null) {
-                  · {{ s.baseDatos.latenciaMs }} ms
+                @if (bd.latenciaMs !== null) {
+                  · {{ bd.latenciaMs }} ms
                 }
               </span>
             } @else {
@@ -67,8 +67,8 @@
 
       <div class="mv-tarjeta__pie">
         <p class="estado__meta">
-          @if (salud(); as s) {
-            Versión {{ s.version }} ·
+          @if (salud()?.version; as version) {
+            Versión {{ version }} ·
           }
           @if (ultimaRevision(); as fecha) {
             Revisado a las {{ fecha | date: 'HH:mm:ss' }}

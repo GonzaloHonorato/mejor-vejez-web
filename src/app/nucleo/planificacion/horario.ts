@@ -1,3 +1,5 @@
+import { compararTexto } from '../comparar';
+
 /**
  * Contrato compartido con `ValidadorHorario` (API): mismas reglas y mismos
  * mensajes de error. En camelCase español excepto dentro de este objeto, que
@@ -55,7 +57,7 @@ export function validarHorario(h: unknown): string | null {
   const permitidas = CLAVES_PERMITIDAS[tipo];
   const noPermitidas = Object.keys(objeto)
     .filter((clave) => !permitidas.includes(clave))
-    .sort();
+    .sort(compararTexto);
   if (noPermitidas.length > 0) {
     return `El horario tiene atributos no permitidos: ${noPermitidas.join(', ')}`;
   }
@@ -116,7 +118,7 @@ function aTexto(minutos: number): string {
 /** Expande un horario válido a la lista de horas que representa, ordenadas y sin duplicados. */
 export function expandirHorario(h: HorarioJson): string[] {
   if (h.tipo === 'HORAS_FIJAS') {
-    return [...new Set(h.horas)].sort();
+    return [...new Set(h.horas)].sort(compararTexto);
   }
 
   const horas: string[] = [];
@@ -134,7 +136,7 @@ export function expandirHorario(h: HorarioJson): string[] {
  * `INTERVALO`. En otro caso → `HORAS_FIJAS`.
  */
 export function reconstruirHorario(horas: string[]): HorarioJson {
-  const ordenadas = [...horas].sort();
+  const ordenadas = [...horas].sort(compararTexto);
 
   if (ordenadas.length >= 2) {
     const minutos = ordenadas.map(aMinutos);
