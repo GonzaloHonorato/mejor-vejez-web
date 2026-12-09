@@ -89,22 +89,89 @@ function botonConTexto(elemento: HTMLElement, texto: string): HTMLButtonElement 
 }
 
 describe('AccionesTarea', () => {
-  it('completarLlamaCambiarEstadoConElIdEstadoDeCompletadaYEmiteActualizada', async () => {
+  it('completarPrincipalEsDeUnClicLlamaCambiarEstadoConElIdEstadoDeCompletadaYEmiteActualizada', async () => {
     const tareaCompletada = tarea({ idEstado: 12 });
     const { fixture, elemento, servicioTareas } = await configurar({
+      tarea: tarea({ idEstado: 11 }),
       cambiarEstadoImpl: vi.fn(() => of(tareaCompletada)),
     });
     const emitidas: RespuestaTarea[] = [];
     fixture.componentInstance.actualizada.subscribe((valor) => emitidas.push(valor));
 
-    const boton = botonConTexto(elemento, 'Completar')!;
-    expect(boton.getAttribute('role')).toBe('menuitem');
-    expect(principal(elemento)?.getAttribute('aria-label')).toBe('Iniciar: Comprar Losartán, Rosa González, 08:00');
-    boton.click();
+    expect(principal(elemento)?.getAttribute('aria-label')).toBe('Completar: Comprar Losartán, Rosa González, 08:00');
+    principal(elemento)!.click();
     await fixture.whenStable();
 
+    expect(elemento.querySelector('textarea')).toBeNull();
     expect(servicioTareas.cambiarEstado).toHaveBeenCalledWith(1, 1, { idEstado: 12, observacion: null });
     expect(emitidas).toEqual([tareaCompletada]);
+  });
+
+  it('completarConObservacionDelMenuAbreElCampoOpcionalYEnviaLaObservacion', async () => {
+    const tareaCompletada = tarea({ idEstado: 12, observacionCierre: 'Tomó la dosis con almuerzo' });
+    const { fixture, elemento, servicioTareas } = await configurar({
+      tarea: tarea({ idEstado: 11 }),
+      cambiarEstadoImpl: vi.fn(() => of(tareaCompletada)),
+    });
+    const emitidas: RespuestaTarea[] = [];
+    fixture.componentInstance.actualizada.subscribe((valor) => emitidas.push(valor));
+
+    const item = botonConTexto(elemento, 'Completar con observación')!;
+    expect(item.getAttribute('role')).toBe('menuitem');
+    item.click();
+    await fixture.whenStable();
+
+    // Mismo campo que "No realizada", pero opcional y con su rótulo asociado.
+    expect(servicioTareas.cambiarEstado).not.toHaveBeenCalled();
+    const textarea = elemento.querySelector<HTMLTextAreaElement>('textarea')!;
+    const etiqueta = elemento.querySelector<HTMLLabelElement>(`label[for="${textarea.id}"]`);
+    expect(etiqueta?.textContent?.trim()).toBe('Observación (opcional)');
+    expect(textarea.maxLength).toBe(1000);
+    expect(textarea.getAttribute('aria-invalid')).toBeNull();
+    expect(document.activeElement).toBe(textarea);
+
+    textarea.value = '  Tomó la dosis con almuerzo  ';
+    textarea.dispatchEvent(new Event('input'));
+    botonConTexto(elemento, 'Confirmar')!.click();
+    await fixture.whenStable();
+
+    expect(servicioTareas.cambiarEstado).toHaveBeenCalledWith(1, 1, {
+      idEstado: 12,
+      observacion: 'Tomó la dosis con almuerzo',
+    });
+    expect(emitidas).toEqual([tareaCompletada]);
+    expect(elemento.querySelector('textarea')).toBeNull();
+  });
+
+  it('completarConObservacionEnBlancoNoExigeTextoYEnviaNull', async () => {
+    const { fixture, elemento, servicioTareas } = await configurar();
+
+    botonConTexto(elemento, 'Completar con observación')!.click();
+    await fixture.whenStable();
+    const textarea = elemento.querySelector<HTMLTextAreaElement>('textarea')!;
+    textarea.value = '   ';
+    textarea.dispatchEvent(new Event('input'));
+    botonConTexto(elemento, 'Confirmar')!.click();
+    await fixture.whenStable();
+
+    expect(elemento.querySelector('[role="alert"]')).toBeNull();
+    expect(servicioTareas.cambiarEstado).toHaveBeenCalledWith(1, 1, { idEstado: 12, observacion: null });
+  });
+
+  it('trasCompletarConObservacionNoRealizadaSigueExigiendoObservacion', async () => {
+    const { fixture, elemento, servicioTareas } = await configurar();
+
+    botonConTexto(elemento, 'Completar con observación')!.click();
+    await fixture.whenStable();
+    botonConTexto(elemento, 'Volver')!.click();
+    await fixture.whenStable();
+    botonConTexto(elemento, 'No realizada')!.click();
+    await fixture.whenStable();
+    botonConTexto(elemento, 'Confirmar')!.click();
+    await fixture.whenStable();
+
+    expect(servicioTareas.cambiarEstado).not.toHaveBeenCalled();
+    expect(elemento.querySelector('[role="alert"]')?.textContent).toContain('Ingresa la observación');
   });
 
   it('noRealizadaExigeObservacionAntesDeLlamarALaApi', async () => {
@@ -148,8 +215,7 @@ describe('AccionesTarea', () => {
       ),
     });
 
-    const boton = botonConTexto(elemento, 'Completar')!;
-    boton.click();
+    principal(elemento)!.click();
     await fixture.whenStable();
 
     expect(servicioTareas.cambiarEstado).toHaveBeenCalled();
@@ -212,7 +278,11 @@ describe('AccionesTarea', () => {
     expect(elemento.querySelector('[role="group"]')).toBeNull();
 
     const items = itemsMenu(elemento);
-    expect(items.map((item) => item.textContent?.trim())).toEqual(['Completar', 'No realizada', 'Cancelar']);
+    expect(items.map((item) => item.textContent?.trim())).toEqual([
+      'Completar con observación',
+      'No realizada',
+      'Cancelar',
+    ]);
     expect(items.map((item) => item.classList.contains('mv-menu__item--peligro'))).toEqual([false, false, true]);
   });
 
@@ -236,11 +306,14 @@ describe('AccionesTarea', () => {
     expect(document.activeElement).toBe(elemento.querySelector('textarea'));
   });
 
-  it('enCursoMuestraCompletarComoPrincipalYNoRealizadaEnElMenu', async () => {
+  it('enCursoMuestraCompletarComoPrincipalYCompletarConObservacionYNoRealizadaEnElMenu', async () => {
     const { elemento } = await configurar({ tarea: tarea({ idEstado: 11 }) });
 
     expect(principal(elemento)?.textContent?.trim()).toBe('Completar');
-    expect(itemsMenu(elemento).map((item) => item.textContent?.trim())).toEqual(['No realizada']);
+    expect(itemsMenu(elemento).map((item) => item.textContent?.trim())).toEqual([
+      'Completar con observación',
+      'No realizada',
+    ]);
   });
 
   it('colaboradorNoAsignadoNoVeNingunaAccion', async () => {
@@ -259,7 +332,10 @@ describe('AccionesTarea', () => {
     });
 
     expect(principal(elemento)?.textContent?.trim()).toBe('Iniciar');
-    expect(itemsMenu(elemento).map((item) => item.textContent?.trim())).toEqual(['Completar', 'No realizada']);
+    expect(itemsMenu(elemento).map((item) => item.textContent?.trim())).toEqual([
+      'Completar con observación',
+      'No realizada',
+    ]);
   });
 });
 
