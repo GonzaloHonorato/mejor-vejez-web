@@ -60,6 +60,40 @@ contenedor, `docker/40-runtime-env.sh` lo reescribe al arrancar con estas variab
 | `API_URL` | sí | URL pública de la API, sin barra final (se expone al front como `window.__env.urlApi`) |
 | `FIREBASE_API_KEY` / `FIREBASE_AUTH_DOMAIN` / `FIREBASE_PROJECT_ID` / `FIREBASE_APP_ID` | no | config web de Firebase; vacías = sin sesión |
 
+### Content-Security-Policy
+
+El mismo script escribe `/etc/nginx/snippets/csp.conf`, que `docker/cabeceras-seguridad.conf`
+incluye en todas las respuestas. Se arma con el **origen** de `API_URL` y con
+`FIREBASE_AUTH_DOMAIN`; si alguno no tiene forma de URL/dominio se omite con un aviso
+en el log (nunca se copia texto arbitrario a la cabecera). En producción queda:
+
+```
+default-src 'self';
+script-src 'self' https://apis.google.com;
+style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
+font-src 'self' https://fonts.gstatic.com;
+img-src 'self';
+connect-src 'self' https://mejor-vejez-api.adndigital.cl https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://apis.google.com;
+frame-src https://mejor-vejez-app.firebaseapp.com;
+object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+```
+
+- `apis.google.com` (script y connect): Firebase Auth carga ahí el cargador gapi para
+  `signInWithPopup` y gapi envía un ping `gen_204`.
+- `frame-src` authDomain: iframe de Firebase Auth que se comunica con la ventana de Google
+  (la ventana emergente en sí no la limita la CSP; la cubre `Cross-Origin-Opener-Policy`).
+- `identitytoolkit`/`securetoken`: inicio de sesión y renovación del token.
+- `style-src 'unsafe-inline'`: Angular inyecta los estilos de componentes en `<style>` y
+  el build inlinea el CSS de Google Fonts.
+- No hay scripts en línea: por eso el build de producción tiene
+  `optimization.styles.inlineCritical: false` (el CSS crítico en línea agregaba un
+  `<script>` en `index.html` que la CSP bloquearía).
+
+Si se agrega un origen nuevo (otra API, otro proveedor de Firebase, imágenes externas),
+hay que sumarlo en `docker/40-runtime-env.sh`. Verificación: `curl -sI <url> | grep -i
+content-security` y, en el navegador, abrir `/ingreso`, pulsar "Continuar con Google" y
+revisar que la consola no muestre "Refused to …" (violaciones de CSP).
+
 ## Estilos y temas
 
 Los estilos globales viven en `src/estilos/`, en capas:
