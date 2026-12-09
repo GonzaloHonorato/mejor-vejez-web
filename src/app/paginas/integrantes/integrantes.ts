@@ -1,6 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import {
   Component,
+  DestroyRef,
   ElementRef,
   Injector,
   OnInit,
@@ -18,12 +19,15 @@ import {
   Validators,
 } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { Subscription, forkJoin } from 'rxjs';
 
 import { AccionMenu, BotonDividido } from '../../compartido/boton-dividido/boton-dividido';
 import { ClaveTemporal } from '../../compartido/clave-temporal/clave-temporal';
 import { Icono } from '../../compartido/icono/icono';
 import { inicialesDe } from '../../compartido/marco-app/identidad-usuario';
 import { erroresDeCampos, mensajeDeError } from '../../nucleo/http/mensaje-de-error';
+import { ESPERA_REINTENTO_LECTURA, pedirHastaQueRefleje } from '../../nucleo/http/pedir-hasta-que-refleje';
+import { RespuestaPropuesta } from '../../nucleo/sucesion/modelos-sucesion';
 import { etiquetaRol } from '../../nucleo/grupos/etiqueta-rol';
 import { RespuestaGrupo, RespuestaIntegrante, RespuestaRol } from '../../nucleo/grupos/modelos-grupos';
 import { ServicioGrupoActivo } from '../../nucleo/grupos/servicio-grupo-activo';
@@ -39,6 +43,13 @@ import {
   porSelector,
   primeroQueExista,
 } from '../../nucleo/foco';
+
+/** Mensaje cuando la sucesión se guardó pero la lista leída todavía muestra los roles anteriores. */
+export const MENSAJE_ROLES_DESACTUALIZADOS =
+  'El cambio se guardó, pero la lista todavía muestra los roles anteriores. Reintenta en unos segundos.';
+
+/** Rol que deja la sucesión al candidato. */
+const ROL_COORDINADOR = 'COORDINADOR';
 
 /** Lo que muestra el diálogo de clave temporal al crear un integrante nuevo. */
 interface ClaveAMostrar {
@@ -86,6 +97,15 @@ export class Integrantes implements OnInit {
   private readonly servicioYo = inject(ServicioYo);
   private readonly grupoActivo = inject(ServicioGrupoActivo);
   private readonly injector = inject(Injector);
+  private readonly esperaReintento = inject(ESPERA_REINTENTO_LECTURA);
+  /** Descarta respuestas de `integrantes()` obsoletas: solo la última carga pinta la lista. */
+  private generacionIntegrantes = 0;
+  /** Recarga en curso tras un cambio de la sucesión (se cancela si llega otro cambio). */
+  private suscripcionSucesion: Subscription | null = null;
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => this.suscripcionSucesion?.unsubscribe());
+  }
 
   protected readonly inicialesDe = inicialesDe;
   protected readonly etiquetaRol = etiquetaRol;
@@ -534,10 +554,68 @@ export class Integrantes implements OnInit {
    * cambian los roles (el propio incluido), así que se recargan el grupo,
    * los integrantes y el grupo activo compartido.
    */
-  protected alCambiarSucesion(): void {
-    this.cargarGrupo();
-    this.cargarIntegrantes();
+  protected alCambiarSucesion(propuesta: RespuestaPropuesta | null = null): void {
+    this.recargarTrasSucesion(propuesta);
     void this.grupoActivo.cargar();
+  }
+
+  /**
+   * Pide juntos el grupo y los integrantes, para que el encabezado ("Tu
+   * rol") y la tabla salgan de la misma lectura, y la repite mientras esa
+   * lectura no refleje la sucesión (ver `reflejaSucesion`). Si nunca la
+   * refleja, pinta lo último leído y avisa con "Reintentar" junto a la
+   * tabla, en vez de dejarla mostrando roles viejos sin decir nada.
+   */
+  private recargarTrasSucesion(propuesta: RespuestaPropuesta | null): void {
+    const generacion = ++this.generacionIntegrantes;
+    this.suscripcionSucesion?.unsubscribe();
+    const pedir = () =>
+      forkJoin({
+        grupo: this.servicioGrupos.obtener(this.idGrupo),
+        integrantes: this.servicioGrupos.integrantes(this.idGrupo),
+      });
+    this.suscripcionSucesion = pedirHastaQueRefleje(
+      pedir,
+      ({ grupo, integrantes }) => this.reflejaSucesion(propuesta, grupo, integrantes),
+      this.esperaReintento,
+    ).subscribe({
+      next: ({ grupo, integrantes }) => {
+        this.grupo.set(grupo);
+        this.grupoCargado.set(true);
+        this.errorCargaGrupo.set(null);
+        if (generacion !== this.generacionIntegrantes) return;
+        this.aplicarIntegrantes(integrantes);
+        if (!this.reflejaSucesion(propuesta, grupo, integrantes)) {
+          this.errorCargaIntegrantes.set(MENSAJE_ROLES_DESACTUALIZADOS);
+        }
+      },
+      error: (error: unknown) => {
+        if (generacion !== this.generacionIntegrantes) return;
+        this.errorCargaIntegrantes.set(mensajeDeError(error));
+      },
+    });
+  }
+
+  /**
+   * true si la lectura ya muestra la sucesión: con la propuesta
+   * `COMPLETADA`, el candidato figura como coordinador y el saliente ya no;
+   * y, siempre, la fila propia tiene el mismo rol que `miRol` del grupo
+   * (lo que se vio en producción: "Tu rol: Colaborador/a" con la tabla
+   * todavía diciendo Coordinador/a).
+   */
+  private reflejaSucesion(
+    propuesta: RespuestaPropuesta | null,
+    grupo: RespuestaGrupo,
+    integrantes: RespuestaIntegrante[],
+  ): boolean {
+    const rolDe = (idUsuario: number | null) =>
+      integrantes.find((integrante) => integrante.idUsuario === idUsuario)?.nombreRol;
+    if (propuesta?.codigoEstado === 'COMPLETADA') {
+      if (rolDe(propuesta.candidato.idUsuario) !== ROL_COORDINADOR) return false;
+      if (rolDe(propuesta.saliente.idUsuario) === ROL_COORDINADOR) return false;
+    }
+    const rolPropio = rolDe(this.idUsuario());
+    return rolPropio === undefined || grupo.miRol === null || rolPropio === grupo.miRol;
   }
 
   private cargarGrupo(): void {
@@ -552,20 +630,29 @@ export class Integrantes implements OnInit {
   }
 
   private cargarIntegrantes(alTerminar?: () => void): void {
+    const generacion = ++this.generacionIntegrantes;
     this.servicioGrupos.integrantes(this.idGrupo).subscribe({
       next: (integrantes) => {
-        this.integrantes.set(integrantes);
-        this.integrantesCargados.set(true);
-        this.errorCargaIntegrantes.set(null);
-        // Sincroniza cada select con el valor real de la API: también revierte
-        // una selección optimista que haya quedado desfasada tras un error.
-        for (const integrante of integrantes) {
-          this.controlRol(integrante).setValue(integrante.idRol);
-        }
+        if (generacion !== this.generacionIntegrantes) return;
+        this.aplicarIntegrantes(integrantes);
         alTerminar?.();
       },
-      error: (error: unknown) => this.errorCargaIntegrantes.set(mensajeDeError(error)),
+      error: (error: unknown) => {
+        if (generacion !== this.generacionIntegrantes) return;
+        this.errorCargaIntegrantes.set(mensajeDeError(error));
+      },
     });
+  }
+
+  private aplicarIntegrantes(integrantes: RespuestaIntegrante[]): void {
+    this.integrantes.set(integrantes);
+    this.integrantesCargados.set(true);
+    this.errorCargaIntegrantes.set(null);
+    // Sincroniza cada select con el valor real de la API: también revierte
+    // una selección optimista que haya quedado desfasada tras un error.
+    for (const integrante of integrantes) {
+      this.controlRol(integrante).setValue(integrante.idRol);
+    }
   }
 
 }

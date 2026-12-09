@@ -82,8 +82,12 @@ export class SeccionSucesion {
   readonly idUsuarioActual = input<number | null>(null);
   readonly soyCoordinador = input(false);
   readonly esAdministrador = input(false);
-  /** Una acción cambió la sucesión (y quizá los roles): la página recarga los integrantes. */
-  readonly cambio = output<void>();
+  /**
+   * Una acción cambió la sucesión (y quizá los roles): la página recarga los
+   * integrantes. Lleva la propuesta que devolvió la API (con su
+   * `codigoEstado` resultante), o `null` si la acción falló.
+   */
+  readonly cambio = output<RespuestaPropuesta | null>();
 
   protected readonly largoMaximoMotivo = LARGO_MAXIMO_MOTIVO;
 
@@ -241,7 +245,7 @@ export class SeccionSucesion {
     this.error.set(null);
     this.procesando.set(true);
     accion.subscribe({
-      next: () => {
+      next: (propuesta) => {
         this.confirmandoCancelar.set(false);
         // El botón pulsado suele desaparecer (la propuesta cambió de estado):
         // el foco va al título de la sección en vez de perderse en `body`.
@@ -249,7 +253,7 @@ export class SeccionSucesion {
           this.procesando.set(false);
           rescatarFoco(porId('sucesion-titulo'), this.injector);
         });
-        this.cambio.emit();
+        this.cambio.emit(propuesta);
       },
       error: (error: unknown) => {
         this.error.set(mensajeDeError(error));
@@ -258,7 +262,7 @@ export class SeccionSucesion {
         // cambiaron: se recarga el estado real y se avisa igual a la
         // página, para que también recargue los integrantes.
         this.cargar(this.idGrupo(), () => this.procesando.set(false));
-        this.cambio.emit();
+        this.cambio.emit(null);
       },
     });
   }

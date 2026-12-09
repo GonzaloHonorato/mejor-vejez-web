@@ -1,7 +1,8 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, Injector, OnInit, computed, effect, inject, signal } from '@angular/core';
+import { Component, DestroyRef, Injector, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { Subscription } from 'rxjs';
 
 import { AccionesTarea } from '../tareas/acciones-tarea/acciones-tarea';
 import { Icono } from '../../compartido/icono/icono';
@@ -16,9 +17,11 @@ import { RespuestaIntegrante } from '../../nucleo/grupos/modelos-grupos';
 import { ServicioGrupoActivo } from '../../nucleo/grupos/servicio-grupo-activo';
 import { ServicioGrupos } from '../../nucleo/grupos/servicio-grupos';
 import { erroresDeCampos, mensajeDeCampo, mensajeDeError } from '../../nucleo/http/mensaje-de-error';
+import { ESPERA_REINTENTO_LECTURA, pedirHastaQueRefleje } from '../../nucleo/http/pedir-hasta-que-refleje';
 import { CodigoEstadoTarea, QuienConfirma, TRANSICIONES } from '../../nucleo/tareas/estados-tarea';
 import {
   RespuestaHistorialEstado,
+  RespuestaTarea,
   RespuestaTareaDetallada,
   SolicitudAsignarTarea,
 } from '../../nucleo/tareas/modelos-tareas';
@@ -37,6 +40,17 @@ const TONO_ESTADO: Partial<Record<CodigoEstadoTarea, string>> = {
   EN_CURSO: 'mv-chip--info',
   COMPLETADA: 'mv-chip--exito',
 };
+
+/** Mensaje cuando el cambio se guardó pero la lectura siguiente sigue mostrando el estado anterior. */
+export const MENSAJE_DETALLE_DESACTUALIZADO =
+  'El cambio se guardó, pero el detalle todavía no se actualiza. Reintenta en unos segundos.';
+
+/** Opciones de `cargar()`: qué hacer al terminar y qué debe reflejar el detalle tras un cambio. */
+interface OpcionesCarga {
+  alTerminar?: () => void;
+  /** Tras una escritura: la lectura se repite (ver `pedirHastaQueRefleje`) mientras devuelva false. */
+  refleja?: (detalle: RespuestaTareaDetallada) => boolean;
+}
 
 /** Texto recortado, o `null` si queda en blanco (igual que en `NuevaTarea`). */
 function textoONulo(valor: string): string | null {
@@ -71,6 +85,7 @@ export class Tarea implements OnInit {
   private readonly servicioCatalogos = inject(ServicioCatalogos);
   private readonly servicioYo = inject(ServicioYo);
   private readonly fb = inject(NonNullableFormBuilder);
+  private readonly esperaReintento = inject(ESPERA_REINTENTO_LECTURA);
 
   protected readonly grupoActivo = inject(ServicioGrupoActivo);
   protected readonly activo = this.grupoActivo.activo;
@@ -164,8 +179,11 @@ export class Tarea implements OnInit {
 
   /** idGrupo con el que ya se cargó (o se intentó cargar) el detalle; ver `FichaAdulto` para el razonamiento completo. */
   private idGrupoCargado: number | null = null;
+  /** Carga en curso del detalle: una carga nueva la cancela, así una respuesta vieja nunca pisa a una nueva. */
+  private suscripcionCarga: Subscription | null = null;
 
   constructor() {
+    inject(DestroyRef).onDestroy(() => this.suscripcionCarga?.unsubscribe());
     effect(() => {
       const grupo = this.activo();
       if (this.idGrupoCargado === null) {
@@ -243,13 +261,26 @@ export class Tarea implements OnInit {
     );
   }
 
-  /** Recarga el detalle completo (historial y asignaciones incluidos): tras `actualizada` o al reintentar. */
-  protected recargar(): void {
+  /**
+   * Recarga el detalle completo (historial y asignaciones incluidos): al
+   * reintentar o tras `actualizada` de `AccionesTarea`. En ese caso la
+   * tarea que devolvió la API se aplica de inmediato (estado, confirmación)
+   * y la lectura se repite mientras siga mostrando el estado anterior.
+   */
+  protected recargar(tareaActualizada?: RespuestaTarea): void {
     const grupo = this.activo();
     if (!grupo) return;
-    // Si la tarea quedó cerrada, sus acciones desaparecen: el foco va al
-    // título "Datos de la tarea" en vez de perderse en `body`.
-    this.cargar(grupo.idGrupo, () => rescatarFoco(porId('tarea-datos-titulo'), this.injector));
+    if (tareaActualizada) {
+      this.aplicarTarea(tareaActualizada);
+    }
+    this.cargar(grupo.idGrupo, {
+      // Si la tarea quedó cerrada, sus acciones desaparecen: el foco va al
+      // título "Datos de la tarea" en vez de perderse en `body`.
+      alTerminar: () => rescatarFoco(porId('tarea-datos-titulo'), this.injector),
+      refleja: tareaActualizada
+        ? (detalle) => detalle.tarea.idEstado === tareaActualizada.idEstado
+        : undefined,
+    });
   }
 
   protected reasignar(): void {
@@ -269,12 +300,22 @@ export class Tarea implements OnInit {
     this.confirmacionReasignar.set(null);
     this.reasignando.set(true);
     this.servicioTareas.asignar(grupo.idGrupo, this.idTarea, solicitud).subscribe({
-      next: () => {
+      next: (tareaActualizada) => {
         this.reasignando.set(false);
         this.formularioReasignar.reset({ idUsuario: null, motivo: '' });
         this.confirmacionReasignar.set('Responsable actualizado.');
-        // Vuelve a pedir el detalle completo, no sólo la tarea que devuelve `asignar()`.
-        this.cargar(grupo.idGrupo);
+        // "Responsable" cambia de inmediato con la tarea que devuelve
+        // `asignar()`; el historial de asignaciones exige el detalle completo,
+        // que se vuelve a pedir hasta que muestre la asignación nueva ACTIVA.
+        this.aplicarTarea(tareaActualizada);
+        this.cargar(grupo.idGrupo, {
+          refleja: (detalle) =>
+            detalle.tarea.responsable?.idUsuario === solicitud.idUsuario &&
+            detalle.asignaciones.some(
+              (asignacion) =>
+                asignacion.idUsuarioAsignado === solicitud.idUsuario && asignacion.fechaTermino === null,
+            ),
+        });
       },
       error: (error: unknown) => {
         this.reasignando.set(false);
@@ -294,25 +335,53 @@ export class Tarea implements OnInit {
     enfocarPrimerCampoInvalido(porSelector('#tarea-reasignar form'), this.injector);
   }
 
-  private cargar(idGrupo: number, alTerminar?: () => void): void {
+  /** Reemplaza la tarea del detalle por la que devolvió una escritura, sin esperar la recarga. */
+  private aplicarTarea(tarea: RespuestaTarea): void {
+    this.detalle.update((actual) => (actual ? { ...actual, tarea } : actual));
+  }
+
+  /**
+   * Pide el detalle. Cancela la carga anterior que siga en curso (su
+   * respuesta ya no sirve). Con `refleja` (tras una escritura) repite la
+   * lectura mientras no muestre el cambio; si nunca lo muestra, conserva lo
+   * que hay en pantalla y avisa, en vez de volver a pintar el estado viejo.
+   */
+  private cargar(idGrupo: number, opciones: OpcionesCarga = {}): void {
+    const { alTerminar, refleja } = opciones;
+    this.suscripcionCarga?.unsubscribe();
     this.cargando.set(true);
     this.noEncontrado.set(false);
     this.error.set(null);
-    this.servicioTareas.obtener(idGrupo, this.idTarea).subscribe({
+    const pedir = () => this.servicioTareas.obtener(idGrupo, this.idTarea);
+    const lectura = refleja ? pedirHastaQueRefleje(pedir, refleja, this.esperaReintento) : pedir();
+    this.suscripcionCarga = lectura.subscribe({
       next: (detalle) => {
-        this.detalle.set(detalle);
         this.cargando.set(false);
+        if (refleja && !refleja(detalle)) {
+          this.mostrarErrorDeCarga(MENSAJE_DETALLE_DESACTUALIZADO);
+          alTerminar?.();
+          return;
+        }
+        this.detalle.set(detalle);
         alTerminar?.();
       },
       error: (error: unknown) => {
         this.cargando.set(false);
         if (error instanceof HttpErrorResponse && error.status === 404) {
           this.noEncontrado.set(true);
+        } else if (refleja) {
+          // Tras un cambio, el aviso queda arriba de la página: se trae a la vista.
+          this.mostrarErrorDeCarga(mensajeDeError(error));
         } else {
           this.error.set(mensajeDeError(error));
         }
       },
     });
+  }
+
+  private mostrarErrorDeCarga(mensaje: string): void {
+    this.error.set(mensaje);
+    mostrarAviso(porId('tarea-error'), this.injector);
   }
 
   private cargarIntegrantes(idGrupo: number): void {

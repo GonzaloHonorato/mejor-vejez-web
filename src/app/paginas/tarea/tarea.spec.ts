@@ -23,6 +23,7 @@ import {
 import { ServicioTareas } from '../../nucleo/tareas/servicio-tareas';
 import { ServicioYo } from '../../nucleo/usuarios/servicio-yo';
 import { fechaHoraLegible } from '../../nucleo/fecha-legible';
+import { ESPERA_REINTENTO_LECTURA } from '../../nucleo/http/pedir-hasta-que-refleje';
 
 const ESTADOS_TAREA: RespuestaEstadoCatalogo[] = [
   { idEstado: 10, codigo: 'PENDIENTE', descripcion: 'Pendiente', orden: 1 },
@@ -135,6 +136,7 @@ interface Opciones {
   activo?: RespuestaGrupo | null;
   obtenerImpl?: () => Observable<RespuestaTareaDetallada>;
   asignarImpl?: ReturnType<typeof vi.fn>;
+  cambiarEstadoImpl?: ReturnType<typeof vi.fn>;
   esAdministrador?: boolean;
   integrantes?: RespuestaIntegrante[];
   estadosTareaImpl?: () => Observable<RespuestaEstadoCatalogo[]>;
@@ -147,6 +149,7 @@ async function configurar(opciones: Opciones = {}) {
   const servicioTareas = {
     obtener: vi.fn(opciones.obtenerImpl ?? (() => of(detalle()))),
     asignar: opciones.asignarImpl ?? vi.fn(() => of(tarea())),
+    cambiarEstado: opciones.cambiarEstadoImpl ?? vi.fn(() => of(tarea())),
   };
   const servicioGrupos = {
     integrantes: vi.fn(() => of(opciones.integrantes ?? [integrante()])),
@@ -169,6 +172,8 @@ async function configurar(opciones: Opciones = {}) {
         useValue: { snapshot: { paramMap: convertToParamMap({ idTarea: '9' }) } },
       },
       { provide: ServicioTareas, useValue: servicioTareas },
+      // Sin espera real entre lecturas repetidas (ver `pedirHastaQueRefleje`).
+      { provide: ESPERA_REINTENTO_LECTURA, useValue: 0 },
       { provide: ServicioGrupos, useValue: servicioGrupos },
       { provide: ServicioCatalogos, useValue: servicioCatalogos },
       { provide: ServicioGrupoActivo, useValue: { activo } },
@@ -197,6 +202,44 @@ async function configurar(opciones: Opciones = {}) {
     router: TestBed.inject(Router),
     elemento: fixture.nativeElement as HTMLElement,
   };
+}
+
+/** Deja correr los `timer(0)` de las lecturas repetidas y el render que siguen. */
+async function esperarLecturas(fixture: { whenStable: () => Promise<unknown> }): Promise<void> {
+  for (let vuelta = 0; vuelta < 5; vuelta++) {
+    await new Promise((resolver) => setTimeout(resolver, 0));
+    await fixture.whenStable();
+  }
+}
+
+/** Elige el integrante `indice` (1 = primera opción real), escribe el motivo y pulsa "Reasignar". */
+async function reasignarA(
+  fixture: { whenStable: () => Promise<unknown> },
+  elemento: HTMLElement,
+  indice: number,
+  motivo: string,
+): Promise<void> {
+  const select = elemento.querySelector<HTMLSelectElement>('#tarea-reasignar-integrante')!;
+  select.selectedIndex = indice;
+  select.dispatchEvent(new Event('change'));
+  const campoMotivo = elemento.querySelector<HTMLTextAreaElement>('#tarea-reasignar-motivo')!;
+  campoMotivo.value = motivo;
+  campoMotivo.dispatchEvent(new Event('input'));
+  botonConTexto(elemento, 'Reasignar')!.click();
+  await esperarLecturas(fixture);
+}
+
+function responsableMostrado(elemento: HTMLElement): string | undefined {
+  const fila = Array.from(elemento.querySelectorAll('dl.datos > div')).find(
+    (div) => div.querySelector('dt')?.textContent?.trim() === 'Responsable',
+  );
+  return fila?.querySelector('dd')?.textContent?.trim();
+}
+
+function asignacionesMostradas(elemento: HTMLElement): string[] {
+  return Array.from(elemento.querySelectorAll('[data-prueba="asignacion-item"]')).map(
+    (item) => item.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+  );
 }
 
 function botonConTexto(elemento: HTMLElement, texto: string): HTMLButtonElement | undefined {
@@ -420,7 +463,11 @@ describe('Tarea', () => {
       'Más acciones para Comprar Losartán, Rosa González, 08:00',
     );
     const items = Array.from(pie.querySelectorAll('[role="menuitem"]'));
-    expect(items.map((item) => item.textContent?.trim())).toEqual(['Completar', 'No realizada', 'Cancelar']);
+    expect(items.map((item) => item.textContent?.trim())).toEqual([
+      'Completar con observación',
+      'No realizada',
+      'Cancelar',
+    ]);
     expect(items[2].classList.contains('mv-menu__item--peligro')).toBe(true);
     expect(pendiente.elemento.querySelector('details')).toBeNull();
 
@@ -450,5 +497,149 @@ describe('Tarea', () => {
       (a) => a.getAttribute('href') === '/tareas',
     );
     expect(enlace).toBeDefined();
+  });
+  describe('refresco tras reasignar o cambiar el estado', () => {
+    const PEDRO = { idUsuario: 500, nombre: 'Pedro Pérez' };
+    const CARLOS = { idUsuario: 200, nombre: 'Carlos Soto' };
+    const JUANA = { idUsuario: 300, nombre: 'Juana Rojas' };
+
+    const asignacionPedro = (datos: Partial<RespuestaAsignacion> = {}) =>
+      asignacion({ idAsignacion: 1, idUsuarioAsignado: 500, nombreAsignado: 'Pedro Pérez', ...datos });
+    const asignacionCarlos = (datos: Partial<RespuestaAsignacion> = {}) =>
+      asignacion({ idAsignacion: 2, idUsuarioAsignado: 200, nombreAsignado: 'Carlos Soto', ...datos });
+    const asignacionJuana = (datos: Partial<RespuestaAsignacion> = {}) =>
+      asignacion({ idAsignacion: 3, idUsuarioAsignado: 300, nombreAsignado: 'Juana Rojas', ...datos });
+
+    const integrantesGrupo = [
+      integrante({ idIntegrante: 1, idUsuario: 500, nombre: 'Pedro Pérez' }),
+      integrante({ idIntegrante: 2, idUsuario: 200, nombre: 'Carlos Soto' }),
+      integrante({ idIntegrante: 3, idUsuario: 300, nombre: 'Juana Rojas' }),
+    ];
+
+    /** Pedro → Carlos ya hecho; el detalle de ese momento. */
+    const conCarlos = detalle({
+      tarea: tarea({ responsable: CARLOS }),
+      asignaciones: [
+        asignacionPedro({ idEstado: 21, fechaTermino: '2026-11-01T09:00:00-03:00' }),
+        asignacionCarlos({ motivo: 'Primera' }),
+      ],
+    });
+    /** Carlos → Juana: la asignación de Carlos queda Reemplazada y la de Juana Activa. */
+    const conJuana = detalle({
+      tarea: tarea({ responsable: JUANA }),
+      asignaciones: [
+        asignacionPedro({ idEstado: 21, fechaTermino: '2026-11-01T09:00:00-03:00' }),
+        asignacionCarlos({ idEstado: 21, motivo: 'Primera', fechaTermino: '2026-11-01T10:00:00-03:00' }),
+        asignacionJuana({ motivo: 'Segunda' }),
+      ],
+    });
+
+    it('laSegundaReasignacionMuestraElResponsableYElHistorialNuevosAunqueLaPrimeraLecturaLlegueDesactualizada', async () => {
+      // La primera lectura después de reasignar todavía trae a Carlos (lo
+      // que se vio en producción): hay que volver a pedir hasta ver a Juana.
+      const obtenerImpl = vi
+        .fn()
+        .mockReturnValueOnce(of(conCarlos))
+        .mockReturnValueOnce(of(conCarlos))
+        .mockReturnValueOnce(of(conJuana));
+      const asignarImpl = vi.fn(() => of(tarea({ responsable: JUANA })));
+      const { fixture, elemento, servicioTareas } = await configurar({
+        obtenerImpl,
+        asignarImpl,
+        integrantes: integrantesGrupo,
+      });
+      expect(responsableMostrado(elemento)).toBe('Carlos Soto');
+
+      // Opciones sin el responsable actual: [Selecciona…, Pedro, Juana].
+      await reasignarA(fixture, elemento, 2, 'Segunda');
+
+      expect(servicioTareas.asignar).toHaveBeenCalledWith(1, 9, { idUsuario: 300, motivo: 'Segunda' });
+      expect(servicioTareas.obtener).toHaveBeenCalledTimes(3);
+      expect(responsableMostrado(elemento)).toBe('Juana Rojas');
+      const asignaciones = asignacionesMostradas(elemento);
+      expect(asignaciones).toHaveLength(3);
+      expect(asignaciones[1]).toContain('Carlos Soto');
+      expect(asignaciones[1]).toContain('Reemplazada');
+      expect(asignaciones[2]).toContain('Juana Rojas');
+      expect(asignaciones[2]).toContain('Activa');
+      expect(asignaciones[2]).toContain('Segunda');
+      expect(elemento.querySelector('.confirmacion[role="status"]')?.textContent).toContain(
+        'Responsable actualizado.',
+      );
+      expect(elemento.querySelector('#tarea-error')).toBeNull();
+    });
+
+    it('siLaLecturaNuncaReflejaLaReasignacionAvisaYNoVuelveAlResponsableAnterior', async () => {
+      const obtenerImpl = vi.fn(() => of(conCarlos));
+      const asignarImpl = vi.fn(() => of(tarea({ responsable: JUANA })));
+      const { fixture, elemento, servicioTareas } = await configurar({
+        obtenerImpl,
+        asignarImpl,
+        integrantes: integrantesGrupo,
+      });
+
+      await reasignarA(fixture, elemento, 2, 'Segunda');
+
+      // 1 carga inicial + 1 lectura + 2 reintentos.
+      expect(servicioTareas.obtener).toHaveBeenCalledTimes(4);
+      // "Responsable" sale de la respuesta de la reasignación, no de la lectura vieja.
+      expect(responsableMostrado(elemento)).toBe('Juana Rojas');
+      const aviso = elemento.querySelector('#tarea-error[role="alert"]');
+      expect(aviso?.textContent).toContain('El cambio se guardó, pero el detalle todavía no se actualiza.');
+      expect(botonConTexto(aviso as HTMLElement, 'Reintentar')).toBeTruthy();
+    });
+
+    it('unaRespuestaViejaDeUnaCargaAnteriorNoPisaElDetalleNuevo', async () => {
+      // Carga inicial lenta: su respuesta llega DESPUÉS de la lectura que
+      // sigue a la reasignación y no debe volver a pintar a Carlos.
+      const cargaInicial = new Subject<RespuestaTareaDetallada>();
+      const obtenerImpl = vi
+        .fn()
+        .mockReturnValueOnce(of(conCarlos))
+        .mockReturnValueOnce(cargaInicial.asObservable())
+        .mockReturnValueOnce(of(conJuana));
+      const asignarImpl = vi.fn(() => of(tarea({ responsable: JUANA })));
+      const { fixture, elemento } = await configurar({
+        obtenerImpl,
+        asignarImpl,
+        integrantes: integrantesGrupo,
+      });
+
+      // "Reintentar" deja una carga en curso (la del Subject)…
+      (fixture.componentInstance as unknown as { recargar: () => void }).recargar();
+      // …y la reasignación pide de nuevo antes de que esa responda.
+      await reasignarA(fixture, elemento, 2, 'Segunda');
+      cargaInicial.next(conCarlos);
+      await esperarLecturas(fixture);
+
+      expect(responsableMostrado(elemento)).toBe('Juana Rojas');
+      expect(asignacionesMostradas(elemento)).toHaveLength(3);
+    });
+
+    it('iniciarDesdeElDetalleMuestraElEstadoNuevoAunqueLaPrimeraLecturaLlegueDesactualizada', async () => {
+      const pendiente = detalle({ tarea: tarea({ idEstado: 10 }) });
+      const enCurso = detalle({
+        tarea: tarea({ idEstado: 11 }),
+        historial: [historial(), historial({ idEstadoAnterior: 10, idEstadoNuevo: 11 })],
+      });
+      const obtenerImpl = vi
+        .fn()
+        .mockReturnValueOnce(of(pendiente))
+        .mockReturnValueOnce(of(pendiente))
+        .mockReturnValueOnce(of(enCurso));
+      const cambiarEstadoImpl = vi.fn(() => of(tarea({ idEstado: 11 })));
+      const { fixture, elemento, servicioTareas } = await configurar({ obtenerImpl, cambiarEstadoImpl });
+
+      elemento.querySelector<HTMLButtonElement>('.mv-boton-dividido__principal')!.click();
+      await esperarLecturas(fixture);
+
+      expect(servicioTareas.cambiarEstado).toHaveBeenCalledWith(1, 9, { idEstado: 11, observacion: null });
+      expect(servicioTareas.obtener).toHaveBeenCalledTimes(3);
+      expect(elemento.querySelector('header .mv-chip')?.textContent?.trim()).toBe('En curso');
+      const historialMostrado = Array.from(elemento.querySelectorAll('[data-prueba="historial-item"]'));
+      expect(historialMostrado).toHaveLength(2);
+      expect(historialMostrado[1].textContent).toContain('Pendiente → En curso');
+      expect(elemento.querySelector('.mv-boton-dividido__principal')?.textContent?.trim()).toBe('Completar');
+    });
   });
 });
