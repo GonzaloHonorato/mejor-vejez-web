@@ -420,7 +420,11 @@ describe('Tarea', () => {
       'Más acciones para Comprar Losartán, Rosa González, 08:00',
     );
     const items = Array.from(pie.querySelectorAll('[role="menuitem"]'));
-    expect(items.map((item) => item.textContent?.trim())).toEqual(['Completar', 'No realizada', 'Cancelar']);
+    expect(items.map((item) => item.textContent?.trim())).toEqual([
+      'Completar con observación',
+      'No realizada',
+      'Cancelar',
+    ]);
     expect(items[2].classList.contains('mv-menu__item--peligro')).toBe(true);
     expect(pendiente.elemento.querySelector('details')).toBeNull();
 

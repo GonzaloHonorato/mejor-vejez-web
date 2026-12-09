@@ -552,6 +552,53 @@ describe('Tareas', () => {
     expect(elemento.querySelector('details')).toBeNull();
   });
 
+  it('iniciarDesdeLaAgendaReflejaElEstadoNuevoEnLaFilaYEnLosIndicadoresSinRecargar', async () => {
+    const { fixture, elemento, servicioTareas } = await configurar({
+      tareasIniciales: [tarea({ idTarea: 1, idEstado: 10 }), tarea({ idTarea: 2, idEstado: 10 })],
+    });
+    servicioTareas.cambiarEstado.mockReturnValue(of(tarea({ idTarea: 1, idEstado: 11 })));
+
+    const filas = () => Array.from(elemento.querySelectorAll<HTMLElement>('tbody tr'));
+    filas()[0].querySelector<HTMLButtonElement>('.mv-boton-dividido__principal')!.click();
+    await fixture.whenStable();
+
+    expect(servicioTareas.cambiarEstado).toHaveBeenCalledWith(1, 1, { idEstado: 11, observacion: null });
+    expect(servicioTareas.listar).toHaveBeenCalledTimes(1);
+    expect(filas()[0].querySelector('.mv-grilla__celda--estado .mv-chip')?.textContent?.trim()).toBe('En curso');
+    expect(filas()[0].querySelector('.mv-boton-dividido__principal')?.textContent?.trim()).toBe('Completar');
+    expect(filas()[1].querySelector('.mv-grilla__celda--estado .mv-chip')?.textContent?.trim()).toBe('Pendiente');
+    expect(elemento.querySelector('.mv-indicadores li')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
+      '1 pendiente',
+    );
+  });
+
+  it('completarConObservacionDesdeLaAgendaEnviaLaObservacionYMarcaLaFilaCompletada', async () => {
+    const { fixture, elemento, servicioTareas } = await configurar({
+      tareasIniciales: [tarea({ idTarea: 1, idEstado: 11 })],
+    });
+    servicioTareas.cambiarEstado.mockReturnValue(
+      of(tarea({ idTarea: 1, idEstado: 12, observacionCierre: 'Sin novedad' })),
+    );
+
+    const item = Array.from(elemento.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(
+      (boton) => boton.textContent?.trim() === 'Completar con observación',
+    )!;
+    item.click();
+    await fixture.whenStable();
+    const textarea = elemento.querySelector<HTMLTextAreaElement>('tbody textarea')!;
+    textarea.value = 'Sin novedad';
+    textarea.dispatchEvent(new Event('input'));
+    Array.from(elemento.querySelectorAll<HTMLButtonElement>('tbody button'))
+      .find((boton) => boton.textContent?.trim() === 'Confirmar')!
+      .click();
+    await fixture.whenStable();
+
+    expect(servicioTareas.cambiarEstado).toHaveBeenCalledWith(1, 1, { idEstado: 12, observacion: 'Sin novedad' });
+    expect(elemento.querySelector('tbody .mv-grilla__celda--estado .mv-chip')?.textContent?.trim()).toBe(
+      'Completada',
+    );
+  });
+
   it('colaboradorSinPermisoSobreLaTareaVeLaCeldaDeAccionesVacia', async () => {
     const { elemento } = await configurar({
       activo: grupo(1, 'COLABORADOR'),

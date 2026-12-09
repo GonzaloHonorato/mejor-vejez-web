@@ -38,6 +38,9 @@ const LARGO_MAXIMO_MOTIVO = 200;
 /** Límite de caracteres de la observación de cierre (NO_REALIZADA y el resto). */
 const LARGO_MAXIMO_OBSERVACION = 1000;
 
+/** Ítem del menú que completa la tarea con una observación opcional. */
+export const ETIQUETA_COMPLETAR_CON_OBSERVACION = 'Completar con observación';
+
 /** Siguiente paso natural de una tarea: se muestra como la única acción principal. */
 const ACCIONES_PRINCIPALES: CodigoEstadoTarea[] = ['EN_CURSO', 'COMPLETADA'];
 
@@ -54,6 +57,10 @@ const ACCIONES_PRINCIPALES: CodigoEstadoTarea[] = ['EN_CURSO', 'COMPLETADA'];
  * "Confirmar"/"Volver" (mismo patrón que "Desactivar" un contacto principal
  * en `ContactosAdulto`), y solo "Confirmar" con texto no vacío dispara
  * `ServicioTareas.cambiarEstado`.
+ *
+ * Completar admite una observación OPCIONAL: el botón principal
+ * "Completar" sigue siendo de un clic, y el ítem "Completar con
+ * observación" del menú abre el mismo `<textarea>` sin exigir texto.
  */
 @Component({
   selector: 'app-acciones-tarea',
@@ -79,7 +86,7 @@ export class AccionesTarea {
   protected readonly enviando = signal(false);
   protected readonly error = signal<string | null>(null);
 
-  /** Acción (`NO_REALIZADA`/`CANCELADA`) que pide observación antes de confirmar; null si ninguna. */
+  /** Acción con el campo de observación abierto (`NO_REALIZADA`/`CANCELADA`, o `COMPLETADA` opcional); null si ninguna. */
   protected readonly accionPidiendoObservacion = signal<CodigoEstadoTarea | null>(null);
   /** Observación/motivo de la acción en curso; validadores (`required`/`maxLength`) se fijan al abrirla. */
   protected readonly controlObservacion = this.fb.control('', Validators.required);
@@ -109,14 +116,25 @@ export class AccionesTarea {
     this.acciones().filter((accion) => accion !== this.principal()),
   );
 
-  /** Ítems del menú del botón combinado; cancelar es destructiva. */
-  protected readonly menu = computed<AccionMenu[]>(() =>
-    this.secundarias().map((accion) => ({
-      id: accion,
-      etiqueta: this.etiquetaAccion[accion],
-      peligro: accion === 'CANCELADA',
-    })),
-  );
+  /**
+   * Ítems del menú del botón combinado; cancelar es destructiva. Completar
+   * siempre aparece como "Completar con observación" (primero), también
+   * cuando "Completar" es la acción principal de un clic.
+   */
+  protected readonly menu = computed<AccionMenu[]>(() => {
+    const puedeCompletar = this.acciones().includes('COMPLETADA');
+    const completar: AccionMenu[] = puedeCompletar
+      ? [{ id: 'COMPLETADA', etiqueta: ETIQUETA_COMPLETAR_CON_OBSERVACION }]
+      : [];
+    const resto = this.secundarias()
+      .filter((accion) => accion !== 'COMPLETADA')
+      .map((accion) => ({
+        id: accion,
+        etiqueta: this.etiquetaAccion[accion],
+        peligro: accion === 'CANCELADA',
+      }));
+    return [...completar, ...resto];
+  });
 
   /** Nombre accesible del segmento que abre el menú, con el mismo título y hora. */
   protected ariaLabelMenu(): string {
@@ -134,7 +152,8 @@ export class AccionesTarea {
   }
 
   protected etiquetaObservacion(accion: CodigoEstadoTarea): string {
-    return accion === 'CANCELADA' ? 'Motivo' : 'Observación';
+    if (accion === 'CANCELADA') return 'Motivo';
+    return requiereObservacion(accion) ? 'Observación' : 'Observación (opcional)';
   }
 
   protected largoMaximoObservacion(accion: CodigoEstadoTarea): number {
@@ -155,22 +174,34 @@ export class AccionesTarea {
   protected elegir(accion: CodigoEstadoTarea): void {
     this.error.set(null);
     if (requiereObservacion(accion)) {
-      this.accionPidiendoObservacion.set(accion);
-      this.controlObservacion.setValidators([
-        Validators.required,
-        Validators.maxLength(this.largoMaximoObservacion(accion)),
-      ]);
-      this.controlObservacion.reset('');
-      // El botón que se pulsó desaparece: el campo nuevo se trae a la vista y
-      // recibe el foco.
-      const host = this.elemento.nativeElement;
-      mostrarSeccion(() => host.querySelector('.mv-campo'), this.injector);
+      this.abrirObservacion(accion);
       return;
     }
     this.enviar(accion, null);
   }
 
-  /** "Confirmar" del textarea de observación: nunca llama a la API con el campo inválido (vacío o muy largo). */
+  /**
+   * Abre el `<textarea>` de observación de `accion`: obligatorio para
+   * `NO_REALIZADA`/`CANCELADA`, opcional para el resto (Completar).
+   */
+  private abrirObservacion(accion: CodigoEstadoTarea): void {
+    this.accionPidiendoObservacion.set(accion);
+    const largoMaximo = Validators.maxLength(this.largoMaximoObservacion(accion));
+    this.controlObservacion.setValidators(
+      requiereObservacion(accion) ? [Validators.required, largoMaximo] : [largoMaximo],
+    );
+    this.controlObservacion.reset('');
+    // El botón que se pulsó desaparece: el campo nuevo se trae a la vista y
+    // recibe el foco.
+    const host = this.elemento.nativeElement;
+    mostrarSeccion(() => host.querySelector('.mv-campo'), this.injector);
+  }
+
+  /**
+   * "Confirmar" del textarea de observación: nunca llama a la API con el
+   * campo inválido (vacío cuando es obligatoria, o muy largo). Una
+   * observación opcional en blanco se envía como `null`.
+   */
   protected confirmar(): void {
     const accion = this.accionPidiendoObservacion();
     if (!accion) return;
@@ -181,12 +212,22 @@ export class AccionesTarea {
       return;
     }
 
-    this.enviar(accion, this.controlObservacion.value.trim());
+    const observacion = this.controlObservacion.value.trim();
+    this.enviar(accion, observacion === '' ? null : observacion);
   }
 
-  /** Ítem elegido en el menú del botón combinado (su `id` es el código de estado). */
+  /**
+   * Ítem elegido en el menú del botón combinado (su `id` es el código de
+   * estado). Completar desde el menú abre la observación opcional.
+   */
   protected elegirDelMenu(id: string): void {
-    this.elegir(id as CodigoEstadoTarea);
+    const accion = id as CodigoEstadoTarea;
+    if (accion === 'COMPLETADA') {
+      this.error.set(null);
+      this.abrirObservacion(accion);
+      return;
+    }
+    this.elegir(accion);
   }
 
   /** "Volver" del textarea de observación: descarta lo escrito y vuelve a los botones. */
