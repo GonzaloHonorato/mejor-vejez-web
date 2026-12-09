@@ -17,4 +17,13 @@ describe('estadoBaseDatos', () => {
     expect(estadoBaseDatos({ estado: 'DISPONIBLE' })).toBe('DISPONIBLE');
     expect(estadoBaseDatos({ estado: 'DEGRADADO' })).toBe('NO_DISPONIBLE');
   });
+
+  it('conLaRespuestaPublicaNuevaUsaElEstadoDeLaBaseSinLatencia', () => {
+    expect(estadoBaseDatos({ estado: 'DISPONIBLE', baseDatos: { estado: 'DISPONIBLE' } })).toBe(
+      'DISPONIBLE',
+    );
+    expect(estadoBaseDatos({ estado: 'DEGRADADO', baseDatos: { estado: 'NO_DISPONIBLE' } })).toBe(
+      'NO_DISPONIBLE',
+    );
+  });
 });

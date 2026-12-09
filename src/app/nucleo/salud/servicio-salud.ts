@@ -7,10 +7,10 @@ import { configuracionEjecucion } from '../configuracion/configuracion-ejecucion
 export type EstadoComponente = 'DISPONIBLE' | 'NO_DISPONIBLE';
 
 /**
- * Respuesta de `GET /api/salud`. La versión pública de la API responde solo
- * `{ estado }` (no expone versión, hora ni latencia); las demás propiedades
- * son opcionales para seguir aceptando la respuesta completa mientras
- * convivan ambas versiones. `estado` es `DISPONIBLE` exactamente cuando la
+ * Respuesta de `GET /api/salud`. La versión pública nueva de la API responde
+ * solo `{ estado, baseDatos: { estado } }` (sin servicio, versión, hora ni
+ * latencia); todo lo demás es opcional para aceptar también la respuesta
+ * completa antigua (y `{ estado }` a secas) mientras convivan versiones. `estado` es `DISPONIBLE` exactamente cuando la
  * base de datos está disponible (si no, `DEGRADADO`).
  */
 export interface RespuestaSalud {
@@ -18,7 +18,7 @@ export interface RespuestaSalud {
   servicio?: string;
   version?: string;
   fechaHora?: string;
-  baseDatos?: { estado: EstadoComponente; latenciaMs: number | null };
+  baseDatos?: { estado: EstadoComponente; latenciaMs?: number | null };
 }
 
 /**

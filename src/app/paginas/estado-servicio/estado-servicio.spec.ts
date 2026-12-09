@@ -142,4 +142,38 @@ describe('EstadoServicio', () => {
     ).toContain('Versión 1.2.3');
     fixture.destroy();
   });
+
+  it('conLaRespuestaPublicaNuevaMuestraLaBaseSinLatenciaNiVersion', async () => {
+    const fixture = TestBed.createComponent(EstadoServicio);
+    fixture.detectChanges();
+    TestBed.inject(HttpTestingController)
+      .expectOne((req) => req.url.endsWith('/api/salud'))
+      .flush({ estado: 'DISPONIBLE', baseDatos: { estado: 'DISPONIBLE' } });
+    await fixture.whenStable();
+    const elemento = fixture.nativeElement as HTMLElement;
+
+    const chips = Array.from(elemento.querySelectorAll('.estado__fila .mv-chip'));
+    expect(chips.map((chip) => chip.textContent?.trim())).toEqual(['Disponible', 'Disponible']);
+    expect(chips[1].textContent).not.toContain('·');
+    expect(chips[1].textContent).not.toContain('ms');
+    expect(elemento.querySelector('.estado__meta')?.textContent).not.toContain('Versión');
+    fixture.destroy();
+  });
+
+  it('conLaRespuestaPublicaNuevaDegradadaMuestraLaBaseNoDisponible', async () => {
+    const fixture = TestBed.createComponent(EstadoServicio);
+    fixture.detectChanges();
+    TestBed.inject(HttpTestingController)
+      .expectOne((req) => req.url.endsWith('/api/salud'))
+      .flush({ estado: 'DEGRADADO', baseDatos: { estado: 'NO_DISPONIBLE' } });
+    await fixture.whenStable();
+    const elemento = fixture.nativeElement as HTMLElement;
+
+    expect(elemento.textContent).toContain(
+      'La API responde, pero la base de datos no está disponible.',
+    );
+    const chips = Array.from(elemento.querySelectorAll('.estado__fila .mv-chip'));
+    expect(chips.map((chip) => chip.textContent?.trim())).toEqual(['Disponible', 'No disponible']);
+    fixture.destroy();
+  });
 });
